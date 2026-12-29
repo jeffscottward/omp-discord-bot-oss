@@ -176,11 +176,11 @@ describe("queued: answered menu clears a blocked card (card answered-menu-clears
     expect(answeredBlockedRefs([...blocked, { id: "w", s: "waiting", q: link("1450000000411041792") }], answers, B)).toEqual(["1450000000411041792"]);
     expect(answeredBlockedRefs(blocked, answers, new Map())).toEqual([]);
   });
-  test("answeredNote cuts long answers", () => {
+  test("answeredNote keeps a long answer whole (card owner-answer-condition-dropped)", () => {
     const now = new Date(2026, 10, 5, 9, 7).getTime();
     expect(answeredNote(now, " 4  Hold ")).toBe("📨 answered 09:07: 4 Hold");
     expect(answeredNote(now, "")).toBe(queuedNote(now));
-    expect(answeredNote(now, "x".repeat(200)).length).toBeLessThan(150);
+    expect(answeredNote(now, `yes ${"and check it ".repeat(40)}but not today`)).toEndWith("but not today");
   });
   test("keepNote keeps the card description after the answer line (no stacking)", () => {
     const a = "📨 answered 18:02: 1) Push broker";

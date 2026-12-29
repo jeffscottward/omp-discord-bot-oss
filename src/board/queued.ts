@@ -274,10 +274,10 @@ export interface ClearCancelledOptions {
   log?: (s: string) => void;
   hub?: TurboLogHub;
 }
-/** Note for a card whose q menu was answered: the short answer, cut at 120 chars. */
+/** Note for a card whose q menu was answered: the whole answer. Never cut: a condition can stand at its end. */
 export function answeredNote(ms: number, answer: string): string {
   const a = answer.replace(/\s+/g, " ").trim();
-  return a ? `📨 answered ${hhmm(ms)}: ${a.length > 120 ? `${a.slice(0, 119)}…` : a}` : queuedNote(ms);
+  return a ? `📨 answered ${hhmm(ms)}: ${a}` : queuedNote(ms);
 }
 /**
  * Card explain-autogrind-isolation-bwrap (2026-11-26): an answer must not erase the card's description. The answer

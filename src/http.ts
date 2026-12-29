@@ -17,6 +17,7 @@ import {
   type ObservabilityHandlersDeps,
 } from "./runtime/observability-http.ts";
 import type { ReportPost } from "./router/reportstack.ts";
+import type { SecretCloseResult, SecretKind } from "./security/secretdrop.ts";
 import type { AarDecisionResult, AarProposal, AarProposalStatus, AarSyncResult } from "./ops/aar-queue.ts";
 /** Card autogrind-auto-decider: the /post `decided` body (a session decided a non-gate question itself). */
 export interface SessionDecision extends DecisionInput {
@@ -135,6 +136,8 @@ export interface HttpDeps {
   secretPickup?: (o: { name: string; value: string; email?: string; note?: string; ttlMs?: number; channelId?: string; pane?: string; card?: string; machine?: "rig" | "mac" }) => Promise<{ id: string; url: string; expiresAt: number; message?: string } | { error: string }>;
   /** GET /secret-pickup/<id>: state only (never the value). */
   secretPickupStatus?: (id: string) => unknown | null;
+  /** POST /secret-drop/<id>/close and /secret-pickup/<id>/close: the sign-in is done (never returns the value). */
+  secretClose?: (kind: SecretKind, id: string) => SecretCloseResult | null;
   /**
    * POST /stack-job (owner 2026-10-28, mc-spawn): a terminal job that got no mirrored channel is posted into its
    * stack thread with a ❌ Stop button for its pane, and Chief gets an alert with the same button.
@@ -399,6 +402,18 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
         } catch (e) {
           return Response.json({ error: `post failed: ${(e as Error).message}` }, { status: 502 });
         }
+      }
+      const sc = url.pathname.match(/^\/secret-(drop|pickup)\/([\w-]{20,64})\/close$/);
+      if (req.method === "POST" && sc && deps.secretClose) {
+        const r = await readJson(req);
+        if (r instanceof Response) return r;
+        let res: SecretCloseResult | null;
+        try {
+          res = deps.secretClose(sc[1] as SecretKind, sc[2]!);
+        } catch (e) {
+          return Response.json({ error: `not closed: ${(e as Error).message}` }, { status: 503 });
+        }
+        return res ? Response.json({ ok: true, ...res }) : Response.json({ error: `unknown ${sc[1]}` }, { status: 404 });
       }
       const sd = url.pathname.match(/^\/secret-drop\/([\w-]{20,64})$/);
       if (req.method === "GET" && sd && deps.secretDropStatus) {

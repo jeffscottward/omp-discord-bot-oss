@@ -1371,18 +1371,29 @@ def ensure_promise_card(mc_bin, items, source, phrases, summary, area, tasks_dir
 # https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001258291200): on 2026-11-29, 24 of 31
 # open owner PRs were linked by no card, and mc-prwatch / mc-orphanheal act only on card-linked PRs. The sweep lists
 # every open PR/MR of the owner accounts (GitHub search + rig GitLab), treats a PR as owned when a non-done card names
-# its URL or its body has a "Card: <id>" line for a non-done card, and lists the rest on ONE digest card.
+# its URL, its text has the id of a non-done card ("Card: <id>"), or a live job claims it or its branch, and lists the rest on ONE digest card.
 CARD_LINE = re.compile(r"^[\s>*_-]*Card[*_]*\s*:[\s`*_]*([a-z0-9][\w.-]{1,80}?)[`*_.,;]*\s*$", re.I | re.M)
+# Weaker forms need a hyphen in the id (a plain word is prose): "Card: <id> (text)" and "Card: <id>. More text",
+# "Card <id>." alone on a line, "(card <id>)" in a title.
+_CARD_ID = r"[`*_]*([a-z0-9]+(?:-[a-z0-9]+)+)(?![\w-]|\.\w)"
+CARD_TEXT = re.compile(rf"^[ \t>*_-]*Card[*_]*[ \t]*:[*_]*[ \t]*{_CARD_ID}[`*_]*[ \t]*[.,;(]", re.I | re.M)
+CARD_BARE = re.compile(rf"^[ \t>*_-]*Card[ \t]+{_CARD_ID}[`*_.,;]*[ \t]*$", re.I | re.M)
+CARD_PAREN = re.compile(rf"\(card[ \t:]+{_CARD_ID}`?\)", re.I)
 SWEEP_CARD = "pr-sweep-unowned"
 # Rig GitLab users that open MRs for the owner: root (agent pushes, also the GitLab dependabot runner) and jsward.
 GITLAB_AUTHORS = {a.strip().lower() for a in (os.environ.get("MC_GITLAB_AUTHORS") or "root,jsward,owner").split(",") if a.strip()}
 DEPS_TITLE = re.compile(r"^(?:draft:\s*)?(?:chore|build|fix)\(deps(?:-dev)?\)|^bump ", re.I)
 
 
-def card_from_body(body):
-    """The card id of a 'Card: <id>' line in a PR/MR body (mc-spawn writes it), or None."""
-    m = CARD_LINE.search(body or "")
-    return m.group(1) if m else None
+def card_from_body(body, title=""):
+    """The card id that a PR/MR names, or None: its 'Card: <id>' line (mc-spawn writes it), else a 'Card <id>.' line, else
+    the only '(card <id>)' of the title. In a body '(card <id>)' is often a mention of other work, so it does not count."""
+    body = (body or "").replace("\r\n", "\n")  # text edited on the GitHub page
+    m = CARD_LINE.search(body) or CARD_TEXT.search(body) or CARD_BARE.search(body)
+    if m:
+        return m.group(1)
+    ids = {x.lower() for x in CARD_PAREN.findall(title or "")}
+    return ids.pop() if len(ids) == 1 else None
 
 
 def _gh_search(args, timeout=60):
@@ -1397,7 +1408,8 @@ def _gh_search(args, timeout=60):
 
 
 def open_prs(timeout=60):
-    """[{repo, num, url, title, body, draft, updated}] for every open PR/MR of the owner accounts.
+    """[{repo, num, url, title, body, draft, updated, head}] for every open PR/MR of the owner accounts. head is the source
+    branch; None for GitHub, whose search does not give it (claim_owners reads it when it needs it).
     Raises RuntimeError when a source cannot be read (the caller must not call a partial list complete).
     MC_ORPHAN_SWEEP = fixture JSON list of the same dicts (tests)."""
     fx = os.environ.get("MC_ORPHAN_SWEEP")
@@ -1419,7 +1431,7 @@ def open_prs(timeout=60):
             seen.add(key)
             out.append({"repo": repo, "num": str(d["number"]), "url": d.get("url") or pr_url(repo, d["number"]),
                         "title": d.get("title") or "", "body": d.get("body") or "", "draft": bool(d.get("isDraft")),
-                        "updated": d.get("updatedAt") or ""})
+                        "updated": d.get("updatedAt") or "", "head": None})
     out += _gitlab_open_mrs(min(timeout, 20))
     return out
 
@@ -1471,22 +1483,123 @@ def _gitlab_open_mrs(timeout=60):
             repo = f"gitlab:{path}"
             out.append({"repo": repo, "num": str(d.get("iid")), "url": pr_url(repo, d.get("iid")), "title": d.get("title") or "",
                         "body": d.get("description") or "", "draft": bool(d.get("draft") or d.get("work_in_progress")),
-                        "updated": d.get("updated_at") or ""})
+                        "updated": d.get("updated_at") or "", "head": d.get("source_branch") or ""})
         if len(rows) < 100:
             return out
         page += 1
     raise RuntimeError("rig GitLab MR list: over 20 pages, list may be cut off")
 
 
+# ---- live claims as owners (card orphan-sweep-skip-live-claims): on 2026-12-28 all 5 owner PRs in the list had a live job.
+HEADS_BUDGET_S = 40  # all head-branch reads of one sweep: mc-tick kills the step at 200 s
+
+
+def live_claims(mc_bin, coord, timeout=20):
+    """The live pr: and branch: claims. `mc claims` applies the liveness rules (mc_coord.dead_reason).
+    Raises RuntimeError when they cannot be read (else every claimed PR would look unowned). coord: path of coord.json;
+    mc reads a damaged one as "no claims", so it is checked here."""
+    try:
+        if os.path.exists(coord):
+            with open(coord) as f:
+                json.load(f)["claims"]
+        r = subprocess.run([mc_bin, "claims", "--json"], capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            raise RuntimeError(f"mc claims: {(r.stderr or r.stdout).strip()[:160]}")
+        return [c for c in json.loads(r.stdout) if c["resource"].startswith(("pr:", "branch:")) and c["card"] != SWEEP_CARD]
+    except (subprocess.TimeoutExpired, OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"mc claims: {type(e).__name__}")
+
+
+def checkout_names():
+    """{repo key in lower case: {folder names}} of the main checkouts ~/Github/<category>/<name>. Claims use the folder
+    name (mc_coord), which can differ from the repo name: ~/Github/example-org/os is ExampleOrgAltAI/example-org-os."""
+    import glob
+    import mc_repo_route
+    out = {}
+    for p in glob.glob(os.path.expanduser("~/Github/*/*")):
+        if not os.path.isdir(os.path.join(p, ".git")):  # a worktree has a .git file
+            continue
+        for u in sum(_git_remote_urls(p).values(), []):
+            host, org, name = mc_repo_route.parse_remote_url(u) or ("", "", "")
+            if host == "github":
+                key = mc_pr_owners.github_slug(f"{org}/{name}")
+            elif host == "gitlab-rig":
+                key = f"gitlab:{org}/{name}"
+            else:
+                continue
+            out.setdefault(key.lower(), set()).add(os.path.basename(p).lower())
+    return out
+
+
+def _github_heads(repo, timeout=20):
+    """{PR number: head branch} of the open PRs that the owner accounts have in a GitHub repo (an upstream repo can have
+    thousands of others)."""
+    out = {}
+    for author in mc_pr_owners.authors():
+        try:
+            r = subprocess.run(["gh", "pr", "list", "-R", repo, "--state", "open", "--author", author, "--limit", "200",
+                                "--json", "number,headRefName"], capture_output=True, text=True, timeout=timeout)
+            rows = json.loads(r.stdout or "[]") if r.returncode == 0 else None
+        except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+            raise RuntimeError(f"gh pr list {repo}: {type(e).__name__}")
+        if rows is None or len(rows) >= 200:
+            raise RuntimeError(f"gh pr list {repo}: {'200 results, list may be cut off' if rows else r.stderr.strip()[:160]}")
+        out.update({str(d["number"]): d.get("headRefName") or "" for d in rows})
+    return out
+
+
+def claim_owners(prs, claims, folders=None, budget=HEADS_BUDGET_S):
+    """(owned, links). owned: {"repo#n"} of the PRs that a live claim holds: pr:<repo>#<n>, or the head branch
+    (branch:<repo>:<head>). <repo> is the full name, its last part, or the folder name of a checkout. One claim that fits
+    PRs of two repos owns none of them, so pass every open PR. links: {"repo#n": card id} where one card holds the PR and
+    that card holds no other open PR (by a claim or by its id in the PR text), so the PR can be its PR link. budget: seconds
+    for the head-branch reads. Raises RuntimeError when a head branch cannot be read."""
+    held = {}
+    for c in claims:
+        res = c["resource"].lower()
+        if not res.startswith("branch:") or res.rpartition(":")[2] not in ("main", "master"):  # held to merge, not to own
+            held[res] = c["card"]
+    if not held:
+        return set(), {}
+    folders = checkout_names() if folders is None else folders
+    branch_repos = {r[len("branch:"):].rpartition(":")[0] for r in held if r.startswith("branch:")}
+    hits, heads, end = {}, {}, time.monotonic() + budget  # hits: claimed resource -> {(repo, PR key)}
+    for p in prs:
+        repo, key = p["repo"].lower(), f"{p['repo']}#{p['num']}"
+        names = {repo, repo.rpartition(":")[2], repo.split("/")[-1], *folders.get(repo, ())}
+        head = p.get("head")
+        if head is None and names & branch_repos:
+            if repo not in heads:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise RuntimeError(f"head branches: no time left")
+                heads[repo] = _github_heads(p["repo"], min(20, left))
+            head = heads[repo].get(str(p["num"]))
+        for n in names:
+            for res in (f"pr:{n}#{p['num']}", f"branch:{n}:{head.lower()}" if head else None):
+                if res in held:
+                    hits.setdefault(res, set()).add((repo, key))
+    owned, cards, keys = set(), {}, {}  # cards of each PR and PRs of each card; an unclear claim counts here too
+    for p in prs:
+        keys.setdefault(card_from_body(p.get("body"), p.get("title")), set()).add(f"{p['repo']}#{p['num']}")
+    for res, found in hits.items():
+        for _, key in found:
+            cards.setdefault(key, set()).add(held[res])
+            keys.setdefault(held[res], set()).add(key)
+        if len({repo for repo, _ in found}) == 1:
+            owned |= {key for _, key in found}
+    return owned, {k: c for k in owned for c in cards[k] if len(cards[k]) == 1 and len(keys[c]) == 1}
+
+
 def unowned_prs(items, prs):
-    """The PRs no live card owns: no non-done card names the PR (URL or canonical follow-up id) and the body's
-    'Card: <id>' line (if any) names no existing non-done card. Each row gets 'card' (body card id or None)."""
+    """The PRs no live card owns: no non-done card names the PR (URL or canonical follow-up id) and the card id in the
+    PR text (card_from_body) names no existing non-done card. Each row gets 'card' (that id or None)."""
     by_id = {i.get("id"): i for i in items}
     out = []
     for p in prs:
         if owning_cards(items, p["repo"], p["num"]):
             continue
-        cid = card_from_body(p.get("body"))
+        cid = card_from_body(p.get("body"), p.get("title"))
         if cid and (by_id.get(cid) or {}).get("s") not in (None, "done"):
             continue
         out.append({**p, "card": cid})
@@ -1497,7 +1610,8 @@ def digest_text(rows, when):
     """Markdown list for the digest file: one line per unowned PR, own repos first."""
     lines = [f"# Open PRs/MRs with no live card ({len(rows)}) - {when}", "",
              "Written by mc-orphanheal (card safo-pr-card-sweep). A PR leaves this list when a non-done card names its URL "
-             "(`mc field <card> l <url>`) or its body has a `Card: <id>` line for a non-done card.", ""]
+             "(`mc field <card> l <url>`), its body has a `Card: <id>` line for a non-done card, or a live job claims it "
+             "(`mc claim <card> pr:<repo>#<n>`) or its branch.", ""]
     for own in (True, False):
         part = [r for r in rows if own_repo(r["repo"]) == own]
         if not part:

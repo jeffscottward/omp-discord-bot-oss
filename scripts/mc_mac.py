@@ -15,7 +15,8 @@ Design rules:
   Herdr, browser tests; trading, RemoteVPS, `boatOnly`, owner-gated risks; a login or key that the task needs. Rig files,
   earlier branches, KB repos and rig services go over ssh (mc_mac_files, mc-mac-worker).
 - The Mac's memory sets how many jobs run there, not a fixed number (owner 2026-12-28, card mac-ram-gate): a start needs
-  free memory and free space in /tmp for itself and for every job that is still growing (`_space_problem`). The number
+  free memory, free space and room for files (inodes) in /tmp for itself and for every job that is still growing
+  (`_space_problem`; card mac-worker-tmp-inodes). The number
   (`MC_MAC_MAX_JOBS` / `macOverflowMax`) only stops a runaway; 0 = no Mac jobs.
 - Kill switch: `~/.local/state/mc-spawn/mac-overflow.off` or `MC_MAC_OVERFLOW=0|off|false|no`. Only the "Mac first"
   order: `"macFirst": false` in autogrind.json (the Mac then gets jobs only when Boat and the rig are full).
@@ -64,6 +65,12 @@ MIN_MEM_GB = 8
 # of 2026-12-28 used 4.7 GB of /tmp and 1.7 GB for its processes; /tmp is memory too, so MemAvailable loses both.
 GROW_TMP_GB = 5
 GROW_MEM_GB = 7
+# The Mac's /tmp is a tmpfs with a fixed number of files (nr_inodes=1048576): on 2026-12-28 four Example Org jobs (133,000
+# to 171,000 files each, mostly node_modules) used all of them while 18 GB were free, and the other jobs failed with
+# "No space left on device" (card mac-worker-tmp-inodes). A start needs room for the files of one such job, and each
+# growing job keeps room for its own.
+MIN_TMP_FILES = 200_000
+GROW_TMP_FILES = 200_000
 GROW_MS = 10 * 60_000
 MAC_NEVER_STACK_RE = re.compile(r"vertex|trading$", re.I)  # trading stays on the rig and Boat
 HEALTH_OK_TTL_MS = 60_000
@@ -454,16 +461,21 @@ def growing_jobs(active_mac: int, now_ms: int | None = None, ledger: str | None 
 
 
 def _space_problem(out: str, growing: int = 0) -> str | None:
-    """Why the Mac has no room for one more job (`out`: the probe's `tmp-kb=N` and `mem-kb=N` lines), else None.
-    `growing`: live jobs that do not use their full memory yet."""
+    """Why the Mac has no room for one more job (`out`: the probe's `tmp-kb=N`, `mem-kb=N` and `tmp-files=N` lines), else
+    None. `growing`: live jobs that do not use their full memory yet. No `tmp-files` line: /tmp has no file limit (the
+    probe prints none then), or the reading is older than this check."""
+    grow = f", {growing} new jobs still grow" if growing else ""
     for key, name, need in (("tmp", "space in /tmp", MIN_TMP_GB + growing * GROW_TMP_GB),
                             ("mem", "memory", MIN_MEM_GB + growing * GROW_MEM_GB)):
         m = re.search(rf"^{key}-kb=(\d+)$", out, re.M)
         if not m:
             return f"free {name} is unknown"
         if int(m.group(1)) < need * 1024 * 1024:
-            grow = f", {growing} new jobs still grow" if growing else ""
             return f"free {name} is {int(m.group(1)) / 1024 / 1024:.1f} GB (minimum {need} GB{grow})"
+    m = re.search(r"^tmp-files=(\d+)$", out, re.M)
+    need = MIN_TMP_FILES + growing * GROW_TMP_FILES
+    if m and int(m.group(1)) < need:
+        return f"/tmp has room for {int(m.group(1)):,} more files (minimum {need:,}{grow})"
     return None
 
 
@@ -532,7 +544,8 @@ def _ssh_probe_mac(host: str, timeout: int = SSH_TIMEOUT_S) -> tuple[bool, str] 
         'PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" '
         'uname -s && PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH" command -v omp >/dev/null '
         '&& command -v git >/dev/null && echo mac-ready; '
-        "df -Pk /tmp | awk 'NR==2{print \"tmp-kb=\"$4}'; awk '/^MemAvailable/{print \"mem-kb=\"$2}' /proc/meminfo",
+        "df -Pk /tmp | awk 'NR==2{print \"tmp-kb=\"$4}'; awk '/^MemAvailable/{print \"mem-kb=\"$2}' /proc/meminfo; "
+        "df -Pi /tmp | awk 'NR==2 && $2>0{print \"tmp-files=\"$4}'",  # $2 = 0: no file limit (btrfs)
     ]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(3, int(timeout) + 3))

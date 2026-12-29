@@ -389,6 +389,18 @@ test("an expired secret form gets one menu; a new form for the same secret close
   expect(await w.rows()).toEqual([]);
 });
 
+test("a sign-in that finished without the expired form closes its question and names the closed menu", async () => {
+  const { w, oq } = world();
+  await oq.formExpired("GitHub key", "300", "card-a");
+  await oq.formExpired("Other key", "300", "nochan");
+  const menu = w.links[0]![1].split("/").at(-1)!;
+  expect(await oq.formDone("GitHub key")).toEqual([menu]);
+  expect(w.stripped).toHaveLength(1);
+  expect((await w.rows()).map((r) => r.label).join()).toContain("Other key");
+  expect(await w.rows()).toHaveLength(1);
+  expect(await oq.formDone("GitHub key")).toEqual([]);
+});
+
 test("sign-ins: one line per attempt, survives a restart, ends with the lock; an unreadable host keeps its row", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ny-sign-"));
   let now = 1_000, locks: Map<string, SignInLock[]>;

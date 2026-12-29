@@ -78,7 +78,7 @@ ASK_CHANNEL = os.environ.get("MC_PRGUARD_ASK_CHANNEL") or "1450000000054525952"
 PANE_RE = re.compile(r"^w[A-Za-z0-9]+:p[A-Za-z0-9]+$")
 MSG_URL_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/\d+$")
 ANSWERED_RE = re.compile(r"📨\s*answered(?:\s+\d{1,2}:\d{2})?\s*:\s*([^\n|⏪]+)", re.I)
-R2_ANSWERED_RE = re.compile(r"Owner answered \d+:\s*([^\n.|⏪]+)", re.I)
+R2_ANSWERED_RE = re.compile(r"Owner answered \d+:\s*([^\n|⏪]+?)(?=\. (?:Queued|working: \S+)\.|\.?\s*(?:[\n|⏪]|$))", re.I)  # his whole answer
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 INFRA_SETUP_ERROR_RE = re.compile(
@@ -951,11 +951,20 @@ def _extract_msg_url(res):
     return cands[0] if cands else ""
 
 
+_KEEPS_OPEN = re.compile(r"\bnot\s+(?:now|yet|today|tonight|this|before|until)\b|\b(?:don['’]?t|do\s+not|never|not)\s+(?:\w+\s+){0,2}?clos\w*"
+                         r"|\b(?:later|tomorrow|until|till|after|before|when|once|unless|if|only|wait|hold|next\s+(?:week|month)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b")
+
+
 def _choice_kind(choice):
     lo = str(choice or "").strip().lower()
     park = mc_gates.says_park(lo)  # no option any more (card autogrind-never-park); the owner can still type it
     first = re.match(r"\W*(?:other\W+)?(close pr|retry|resolve)\b", lo)
     # "Close PR, move the rest to the backlog" closes: the park word is about something else. "Retry later, park it" parks.
+    # "Close PR as superseded, Other: the first, but not today": the PR stays open. "Close it, no longer needed" closes: the
+    # words of a refusal confirm this option, so only a delay, a limit or a negated close counts. A "; " comes from a folded menu.
+    picked, *words = re.split(r"[,;]\s*other:", lo, maxsplit=1)
+    if words and ("close pr" in picked or "superseded" in picked) and _KEEPS_OPEN.search(re.sub(r"\bthe\s+(?:first|second|third)\b", " ", words[0])):
+        return "park" if mc_gates.says_park(words[0]) else "retry"
     if first and not (park and re.search(r"\bkeep\s+(?:it\s+)?parked\b|\bpark\s+it\b", lo)):
         return "close" if first.group(1) == "close pr" else "retry"
     if park:
@@ -1493,7 +1502,7 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
                             ac["tags"] = [t for t in ac["tags"] if str(t).strip().lower() != "autostart"]
                     if ok_mc and ac.get("s") not in ("backlog", "done"):
                         old_n = re.sub(r"^🛡️ PR guard:[^|]*\|\s*", "", ac_note)[:400]
-                        rc_p, out_p = _mc(ctx, ["set", ask_cid, "backlog", f"🛡️ PR guard: owner parked PR {ent['url']} ({choice_txt}). | {old_n}"[:600],
+                        rc_p, out_p = _mc(ctx, ["set", ask_cid, "backlog", f"🛡️ PR guard: owner parked PR {ent['url']} ({choice_txt}). | {old_n}"[:600 + len(choice_txt)],
                                                     "--owner-answer", ask_url], auto=False)
                         if rc_p != 0:
                             log(f"{ks}: owner park transition FAILED ({rc_p}): {out_p[:160]}")
@@ -1513,7 +1522,7 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
                 elif ck == "close":
                     old_n = re.sub(r"^🛡️ PR guard:[^|]*\|\s*", "", ac_note)[:400]
                     rc_c, out_c = _mc(ctx, ["set", ask_cid, "planned",
-                                            f"🛡️ PR guard: owner chose to close PR {ent['url']} as superseded ({choice_txt}). Close PR with a comment (keep branch). | {old_n}"[:600]],
+                                            f"🛡️ PR guard: owner chose to close PR {ent['url']} as superseded ({choice_txt}). Close PR with a comment (keep branch). | {old_n}"[:600 + len(choice_txt)]],
                                       auto=False)
                     if rc_c != 0:
                         log(f"{ks}: owner close transition FAILED ({rc_c}): {out_c[:160]}")

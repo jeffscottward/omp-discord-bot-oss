@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AskSet } from "../../src/ask/ask.ts";
-import { matchMenuAnswer, menuCandidates, menuChoices, type MenuJudge } from "../../src/ask/textanswer.ts";
+import { extraWords, matchMenuAnswer, menuCandidates, menuChoices, type MenuJudge } from "../../src/ask/textanswer.ts";
 
 const set = (over: Partial<AskSet> = {}): AskSet => ({
   setId: "s1",
@@ -57,5 +57,34 @@ describe("voice/text answer matches an open menu (card voice-answer-closes-menu)
 
   test("no open menu: nothing happens", async () => {
     expect((await matchMenuAnswer("yes", [], judge("c0o0", 1))).kind).toBe("none");
+  });
+});
+
+/** Card owner-answer-condition-dropped: his words beside the option stay in the stored answer. */
+describe("extraWords", () => {
+  const O = ["Approve: go ahead", "Keep it parked", "✏️ Other (type or dictate a reply)"];
+  test("a plain pick has none", () => {
+    for (const t of ["1", "#1.", "Approve: go ahead", "approve, go ahead!", "yes", "Yes please.", "ok go ahead", "the first one", "option one", "one", "number 1", "take the first option", "go ahead with the first one", "1, yes", "Yes, approve go ahead", "approve it", "ok do it", "go ahead and do it, thanks"]) expect([t, extraWords(t, O, 0)]).toEqual([t, ""]);
+    expect(extraWords("the second one", O, 1)).toBe("");
+    expect(extraWords("2nd", O, 1)).toBe("");
+    for (const t of ["undo", "undo that", "please undo this"]) expect(extraWords(t, ["Keep it", "Undo it"], 1)).toBe("");
+    for (const t of ["yes, start it", "start it", "start", "release it", "Release", "do it now", "go for it", "sounds good", "OK, start the job", "👍 yes", "👍"]) expect([t, extraWords(t, ["Release: start it", "Keep it parked"], 0)]).toEqual([t, ""]);
+    expect(extraWords("raise to 5%", ["Raise to 5%", "No"], 0)).toBe("");
+    expect(extraWords("✅ Yes", ["✅ Yes", "❌ No"], 0)).toBe("");
+  });
+  test("every other word is kept, whole", () => {
+    const long = `yes ${"and check the log ".repeat(60)}but not today`;
+    for (const t of ["yes, but not today", "the first, but not today", "Approve: go ahead, not before Friday", "yes after Christmas", "yes?", "yes ❌", "yes...", "the second one", "not 1", "no", "yes, 1/1", "yes, 1%", "go ahead with $1", "yes 1:30", "ok do it first", "do 1 first", "do it one", "1 1", "1 2", "yes 2", long])
+      expect([t, extraWords(` ${t} `, O, 0)]).toEqual([t, t]);
+    for (const t of ["start it when I am home", "release only the first part", "start it, not now", "do not start it"]) expect(extraWords(t, ["Release: start it", "Keep it parked"], 0)).toBe(t);
+    const t0 = performance.now();
+    const slow = `${"approve go ahead ".repeat(200)}but not today`;
+    expect(extraWords(slow, O, 0)).toBe(slow);
+    expect(extraWords(`${"approve ".repeat(11)}no`, O, 0)).toEndWith("no");
+    expect(performance.now() - t0).toBeLessThan(100);
+    for (const [t, label] of [["approve one", "Approve all"], ["start one", "Yes, start all five"], ["start first", "Release: start it"], ["stop it", "Stop the bot and restart it"],
+      ["no", "No objection: merge it"], ["no, start it", "No"], ["start it", "Not now"]] as const) expect([t, extraWords(t, [label], 0)]).toEqual([t, t]);
+    expect(extraWords("close the PR", ["Retry", "Close PR as superseded"], 1)).toBe("");
+    expect(extraWords("use one", O, 1)).toBe("use one");
   });
 });

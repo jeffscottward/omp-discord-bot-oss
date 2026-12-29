@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 243
-- **Internal dependency edges:** 730
+- **Source modules:** 244
+- **Internal dependency edges:** 732
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,22 +13,22 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10763 |
-| `src/ask` | 25 | 8035 |
-| `src/board` | 27 | 10245 |
+| `src` | 5 | 10801 |
+| `src/ask` | 25 | 8073 |
+| `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
 | `src/format` | 19 | 5477 |
 | `src/jobs` | 25 | 8016 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 12 | 2970 |
+| `src/main` | 12 | 3055 |
 | `src/mirror` | 12 | 3619 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2792 |
 | `src/router` | 11 | 3736 |
 | `src/runtime` | 5 | 2051 |
-| `src/security` | 12 | 2625 |
+| `src/security` | 13 | 2716 |
 | `src/skilleval` | 8 | 3625 |
 | `src/voice` | 11 | 2122 |
 
@@ -42,7 +42,7 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 4 | 589 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
-| `src/ask/ask.ts` | 20 | 7 | 1438 |
+| `src/ask/ask.ts` | 20 | 7 | 1441 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/router/router.ts` | 16 | 5 | 917 |
@@ -51,7 +51,7 @@ None (0 strongly connected components of size > 1).
 | `src/board/masterqueue-types.ts` | 11 | 5 | 317 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
 | `src/core/chief.ts` | 10 | 0 | 27 |
-| `src/ask/reask.ts` | 9 | 1 | 463 |
+| `src/ask/reask.ts` | 9 | 1 | 465 |
 | `src/board/queued.ts` | 9 | 7 | 912 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/ask/buttonjanitor.ts` | 8 | 2 | 388 |
@@ -60,10 +60,10 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9272 |
+| `src/main.ts` | 149 | 0 | 9295 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
-| `src/http.ts` | 15 | 3 | 750 |
+| `src/http.ts` | 16 | 3 | 765 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/main/pane-inspect.ts` | 12 | 1 | 393 |
@@ -71,7 +71,7 @@ None (0 strongly connected components of size > 1).
 | `src/main/menus.ts` | 11 | 1 | 368 |
 | `src/board/masterqueue.ts` | 10 | 6 | 723 |
 | `src/main/board-helpers.ts` | 10 | 2 | 390 |
-| `src/main/owner-questions.ts` | 10 | 1 | 331 |
+| `src/main/owner-questions.ts` | 10 | 1 | 343 |
 | `src/router/stackroute.ts` | 10 | 1 | 558 |
 | `src/board/needsyou.ts` | 9 | 13 | 1032 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
@@ -80,10 +80,10 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9272 |
+| `src/main.ts` | 9295 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
-| `src/ask/ask.ts` | 1438 |
+| `src/ask/ask.ts` | 1441 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
@@ -104,10 +104,10 @@ None (0 strongly connected components of size > 1).
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
 | `src/runtime/observability-http.ts` | 786 |
+| `src/http.ts` | 765 |
 | `src/ops/aar-queue.ts` | 756 |
 | `src/providers/usage.ts` | 752 |
 | `src/channels/mcclean.ts` | 750 |
-| `src/http.ts` | 750 |
 | `src/core/effect-runtime.ts` | 743 |
 | `src/jobs/queue.ts` | 731 |
 | `src/board/masterqueue.ts` | 723 |
@@ -119,13 +119,13 @@ None (0 strongly connected components of size > 1).
 | `src/format/outbound.ts` | 620 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 600 |
+| `src/security/secretdrop.ts` | 593 |
 | `src/config.ts` | 589 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
 | `src/main/card-ask.ts` | 548 |
 | `src/format/links.ts` | 546 |
-| `src/security/secretdrop.ts` | 544 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/ask/askgate.ts` | 523 |
 | `src/ops/ownerntfy.ts` | 503 |
@@ -133,8 +133,8 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 95 (81813 lines)
-- **Internal import edges:** 268 (200 top-level, 68 lazy)
+- **Python modules (deduped):** 95 (82298 lines)
+- **Internal import edges:** 270 (201 top-level, 69 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
 - **Python files > 500 lines:** 49
@@ -153,15 +153,15 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc_boat.py` | 5922 |
 | `scripts/mc_isolate.py` | 3859 |
 | `scripts/mc_host_gate.py` | 3317 |
-| `kit/bin/mc` | 3272 |
+| `kit/bin/mc` | 3275 |
 | `scripts/mc-boat-worker` | 2394 |
-| `scripts/mc_missing_repo.py` | 2295 |
+| `scripts/mc_missing_repo.py` | 2297 |
 | `scripts/mc_push_broker.py` | 2187 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `kit/bin/mc-autoclear` | 2056 |
+| `kit/bin/mc-autoclear` | 2082 |
 | `scripts/mc-unblock` | 1941 |
+| `scripts/mc_autogrind_text.py` | 1899 |
+| `scripts/mc_gates.py` | 1823 |
 | `scripts/mc-harness-evals` | 1809 |
-| `scripts/mc_gates.py` | 1801 |
-| `scripts/mc_autogrind_text.py` | 1783 |
-| `kit/bin/mc_prguard.py` | 1782 |
-| `scripts/mc_autogrind_repo.py` | 1571 |
+| `kit/bin/mc_prguard.py` | 1791 |
+| `kit/bin/mc_orphans.py` | 1625 |

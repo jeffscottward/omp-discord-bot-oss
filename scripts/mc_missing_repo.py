@@ -1586,6 +1586,8 @@ def resolve_owner_answer(
     if not texts:
         return {"kind": "unresolved", "why": "empty answer"}
     ans = str(texts[0] or "").strip()
+    if any(_OTHER_PREFIX_RE.match(str(t)) for t in texts[1:]):  # ["Create ...", "Other: the first, but not today"]; a plain pick has no "Other:"
+        return {"kind": "unresolved", "why": "more words beside the option"}
     opts = entry.get("options") or []
     st = str(entry.get("stack") or "")
     eff_owner = str(entry.get("defaultOwner") or default_owner or (mc_pr_owners.EXAMPLE_ORG_GITHUB_ORG if st == "example-org" else "")).strip()

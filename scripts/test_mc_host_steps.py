@@ -599,7 +599,10 @@ class Undo(Base):
         _co, sha = self.toolbox()
         hs.process(self.h, self.card(f"install-units toolbox {sha} units/toolbox.service"))
         rec = hs.load_record("job-1", self.home)
-        for doc in ({}, self.picked(rec, "Keep it"), self.picked(rec, answerVia="auto"), self.picked(rec, cancelled=True),
+        typed = self.picked(rec, answerVia="other")
+        typed["closed"][0]["answers"]["rev1"].append("Other: undo it, it does not work")
+        self.assertEqual(hs.undo_due([rec], typed), [rec])
+        for doc in ({}, self.picked(rec, "Keep it"), self.picked(rec, "Other: Undo it", answerVia="other"), self.picked(rec, answerVia="auto"), self.picked(rec, cancelled=True),
                     self.picked(rec, createdAt=rec["postedAt"] - 1), self.picked(rec, card="other")):
             self.assertEqual(hs.undo_due([rec], doc), [])
         self.h.asks_doc = self.picked(rec)

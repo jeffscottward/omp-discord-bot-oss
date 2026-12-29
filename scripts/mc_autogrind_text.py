@@ -566,6 +566,7 @@ SPAWNQ_GATE_PAT = (
     + r"|ingest install waits: set the card fields risk ingest-install and autostart 1"
     + r"|risk conflict: card risk (?:service-deploy|ingest-install), task Risk: (?:service-deploy|ingest-install) \(the owner decides\)"
     + r"|service deploy starts only (?:16:00-04:00 ET or at weekends|after the close until 04:00 ET or on days the market is closed) \(owner 11-16: no deploy in market hours\)"
+    + r"|the deploy is done; its check starts only 10:00-13:00 ET on a trading day"
     + r"|waits for the (?:remotevps-deploy|market-closed) window"
     + r"|gate card \(the owner's own gate\)"
     + r")"
@@ -957,14 +958,129 @@ def _strip_skip_rule_samples(text):
         return m.group(1) + " ¦ "
     return _SKIP_SAMPLE_RE.sub(repl, text or "")
 
-def risk_text(raw):
+# Card autogrind-deploy-done-probe-left: a WHOLE line that only lists what a job must not touch. Every item must be one of
+# these exact phrases of real task files, so a verb, a second sentence, an exception or an unknown word keeps the line.
+_SCOPE_ITEMS = frozenset((
+    "order bridge", "ib gateway", "nautilus", "any exec engine", "exec engines", "arming", "orders", "risk settings",
+))
+
+_LIMIT_ITEMS = frozenset((
+    "no live orders", "no orders", "no arming", "no risk settings", "no trading units or engine deploys",
+    "no ib gateway restart", "no engine deploy or restart", "no shares", "no new paid cost",
+    "no deletion beyond what the card names",
+))
+
+_LIMIT_LINE = re.compile(r"[ \t]*(?:[-*][ \t]+)?(not in scope|hard limits):[ \t]+(?=\S)([^\n]*[^\s.])\.[ \t]*", re.I)
+
+# The line before the list: a heading, or a finished list item that gives no permission. The line after it: a heading or the
+# end. Anything else can take the list back ("The owner approved these today:", "- Restart both.", "  (allowed since 12-27)").
+_LIMIT_PREV = re.compile(r"[ \t]*(?:#{1,6}[ \t]|(?:[-*]|\d+\.)[ \t].*\.[ \t]*$)")
+
+_LIMIT_BACK = re.compile(_PREV_LINE_WAIVER_RE.pattern + r"|\b(?:in scope|supersed\w*|outdated|approved|correct(?:ion|ed)|allowed|cleared|lifted|"
+                         r"taken back|no longer|go ahead|void|limits? (?:is|are) (?:off|gone|wrong)|(?:next|following) line)\b", re.I)
+
+_LIMIT_BACK_ANY = re.compile(r"\b(?:scope|limits?(?! above still apply\.)|exec|trader|ibc|(?:resume|unpause|turn on)\w* (?:trading|strateg\w+)|in scope|supersed\w*|outdated|approved|correction|allowed since|cleared|lifted|taken back|no longer|go ahead|"
+                             r"limits? (?:is|are) (?:off|gone|wrong))\b", re.I)
+
+# Another line that names a thing of the list, in any words ("The gateway needs a restart."), or a step for "both", "them" or
+# "all": the list is then the only text that says what is meant, so it stays.
+_LIMIT_STEP = re.compile(r"\b(?:bridge|gateway|engines?|nodes?|nautilus|scope line|limits? line|all (?:five|six|seven|eight|nine) (?:items|of))\b"
+                         r"|\b(?:re-?(?:start|deploy|load|boot|launch|cycle|install)|start|stop|deploy|bounce|kill|bring|turn on|turn off|enable|disable|switch|open|close|install|update|include|"
+                         r"buy|sell|place|send|touch|change|arm)(?:s|ed|ing)?\b(?:(?!\bno\b)[^.;\n]){0,40}?\b(?:it|them|these|those|both(?! sides)|all|units?|"
+                         r"trading(?! days?\b)|vps|calls?|puts?|positions?|orders?)\b", re.I)
+
+def _is_limit_list(line):
+    m = _LIMIT_LINE.fullmatch(line)
+    if not m:
+        return False
+    known = _LIMIT_ITEMS if m.group(1).lower() == "hard limits" else _SCOPE_ITEMS
+    return all(" ".join(x.lower().split()) in known for x in m.group(2).split(","))
+
+def limit_line_cut(text, seen=None, repl=lambda line: " ¦ "):
+    """The text without lines that only list limits (_SCOPE_ITEMS, _LIMIT_ITEMS). `repl` gives the replacement of a line.
+    `seen` = the title, note and task file as written: a quoted owner answer there ("May this job restart the bridge?") can
+    take the list back, and `text` has no quotes any more. Without `seen` nothing is cut (fail closed)."""
+    s = text or ""
+    if seen is None or LIMITS_OPEN in strip_limits_block(s) or not any(_is_limit_list(x) for x in s.split("\n")):
+        return s
+    lines = s.split("\n")
+    full = [i for i, x in enumerate(lines) if x.strip()]
+    found = []
+    for k, i in enumerate(full):
+        if not _is_limit_list(lines[i]):
+            continue
+        prev, after = lines[full[k - 1]] if k else "# ", lines[full[k + 1]] if k + 1 < len(full) else "# "
+        if not (_LIMIT_PREV.match(prev) and not _LIMIT_BACK.search(prev) and re.match(r"[ \t]*#{1,6}[ \t]", after) and not _LIMIT_BACK.search(after)):
+            return s
+        found.append(i)
+    # The canonical rails are no steps ("never place or change live orders").
+    rest = GUARD_RE.sub(" ¦ ", strip_limits_block("\n".join(x for x in seen.split("\n") if not _is_limit_list(x))))
+    if _LIMIT_BACK_ANY.search(rest) or _LIMIT_STEP.search(rest):
+        return s
+    for i in found:
+        lines[i] = repl(lines[i])
+    return "\n".join(lines)
+
+# Card autogrind-deploy-done-probe-left: exact text of four cards that NAMES such words and orders nothing. A pattern is not
+# safe here: "so that a later PR on the order tickets is not asked for an Owner decision line" would loosen a gate, "run it
+# with '--wipe-all'" is a real step, and "run owner-only/send.ts" can be a step of the owner. Only these exact words of
+# this one card are cut. A text that ends with "\n" is the end of a card note: "Use the second one." after it keeps it.
+NAMED_TEXT = {
+    "host-yes-covers-cut-step": (  # the quoted flag is an example of two different steps
+        "Two receipts, 'A session on omarchy-rig outside the job sandbox runs: node check.mjs, posts pictures' and '... runs: "
+        "drop the old database now', both give the step 'A session on omarchy-rig', so an earlier yes can cover the second one. "
+        "Same for 'Run the script outside the job sandbox with --check' and '--wipe-all'. Wanted: compare the whole sentence, or "
+        "give no step when the head only names a session. Chief still starts the job by hand." "\n",
+    ),
+    "merge-conditions-order-ticket-paths": (  # "order tickets" are names of UI files; the CI gate gets stricter
+        "The path map matches position-actions only, so a later PR on the other order tickets is not asked for an Owner decision "
+        "line. Add the names and a test in scripts/ci/merge-conditions.test.ts." "\n",
+        "Add order-review.ts, vertex-orders and the other order ticket files to the path map, with a test in scripts/ci/merge-conditions.test.ts.",
+        "The test shows that a change of each order ticket file asks for the Owner decision line, and that an unrelated file does not.",
+    ),
+    "vertex-history-release-pr714": (  # IBKR sends a market data field to us; the second text is the path of a design file
+        "Record whether IBKR sends tick 49 (halt status) and the price step.",
+        "Report that and file a code card for a fallback from docs/vertex-rebuild/designs/vertex-order-ticket-market-checks/design.md.",
+    ),
+    "gr-e2e-deal-email-capture": (  # owner-only/ is a code folder: the guard that lets test mail reach only the owner
+        "(1) owner-only/rules.ts allows POST http://127.0.0.1:8025/api/v1/send with the same owner-inbox check on To, Cc, Bcc; "
+        "(2) packages/config/src/email-capture.ts allows NODE_ENV=production only in a process where the owner-only guard is "
+        "active. Then set EMAIL_CAPTURE_URL in run.env and skip the 60-emails limit in run.sh. Benefit: the deal test uses no "
+        "Resend quota of the live site. Not fixed on the spot (owner-gate): it changes the owner-only guard, which card "
+        "gr-local-email-capture puts out of scope" "\n",
+    ),
+}
+
+def _named_rx(x):
+    return r"(?<![\w-])" + r"\s+".join(map(re.escape, x.split()))
+
+def named_note_cut(note, card_id):
+    """The note of card `card_id` without its exact NAMED_TEXT, only when that text is the end of the note."""
+    s = note or ""
+    for x in NAMED_TEXT.get(card_id or "", ()):
+        if x.endswith("\n"):
+            s = re.sub(_named_rx(x) + r"\s*\Z", " ¦ ", s)
+    return s
+
+def named_text_cut(task, card_id):
+    """The task file of card `card_id` without its exact NAMED_TEXT, and without its own ID in the receipt line of the
+    task template ("mc receipt <id> done|failed|blocked ..."): the ID "merge-conditions-order-ticket-paths" is a name."""
+    s = on_task_note_copy(lambda n: named_note_cut(n, card_id), task or "")
+    for x in NAMED_TEXT.get(card_id or "", ()):
+        if not x.endswith("\n"):
+            s = re.sub(_named_rx(x), " ¦ ", s)
+    if not card_id:
+        return s
+    return re.sub(r"(?m)^(mc receipt )" + re.escape(card_id) + r"(?= done\|failed\|blocked \"<summary>\")", r"\1card", s)
+
+def risk_text(raw, seen=None):
     """Text for the trading-order and engine-deploy ACTION checks: the exact GUARD_RAILS strings removed (cut points
     become ' ¦ ', so two pieces never join into a new phrase). The TOPIC checks (is this about the engine, RemoteVPS,
     IBKR, trading?) read the raw text, so cutting a guard rail never removes the word that "redeploy it" refers back to
-    (review 2026-11-14, finding 4)."""
+    (review 2026-11-14, finding 4). `seen`: see limit_line_cut()."""
     raw = strip_limits_block(raw)
     raw = _strip_skip_rule_samples(raw)
-    raw = cut_out_of_scope_nouns(raw)
+    raw = limit_line_cut(cut_out_of_scope_nouns(raw), seen)
     raw = _strip_standalone_arm_prohibition(raw)
     return _sub_outside_limits_blocks(raw, lambda s: GUARD_RE.sub(" ¦ ", s))
 
@@ -1779,5 +1895,5 @@ SECRETS = re.compile(r"\b(secret keys?|secrets? (to|in|into) (the )?\.?env|\.env
 
 QVPS = re.compile(r"\bremote-?vps\b|\bvertex-(history|web)\b", re.I)  # RemoteVPS host and its non-engine services
 
-_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'INSTALLED_RESTART_STEP', 'INSTALLED_CMD_CHECK', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'login_error_cut', 'status_cut', 'on_task_note_copy', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'that_choice_cut', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
+_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'limit_line_cut', 'NAMED_TEXT', 'named_note_cut', 'named_text_cut', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'INSTALLED_RESTART_STEP', 'INSTALLED_CMD_CHECK', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'login_error_cut', 'status_cut', 'on_task_note_copy', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'that_choice_cut', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
 _STATEFUL_EXPORTS = ()

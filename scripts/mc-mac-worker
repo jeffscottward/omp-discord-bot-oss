@@ -492,16 +492,18 @@ def build_sweep_script() -> str:
     return f"""set -uo pipefail
 say() {{ echo "[mc-mac-worker] $*"; }}
 free() {{ df -Ph {root} | awk 'NR==2{{print $4}}'; }}
+files() {{ df -Pi {root} | awk 'NR==2{{print $4}}'; }}  # the tmpfs has a fixed number of files (card mac-worker-tmp-inodes)
 {READ_BROKER}
 [ -d {root} ] || {{ say "sweep: no {root} on this host"; exit 0; }}
 WORK_DIR="$(mktemp -d {BOOT_DIR}/mc-mac-sweep.XXXXXX)" || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
 BEFORE="$(free)"
+BEFORE_FILES="$(files)"
 {_send_file(mc_mac_report, "report.py")}
 {_sweep_run()}
 RC=$?
-say "sweep: exit code $RC; free space in /tmp: $BEFORE before, $(free) after"
+say "sweep: exit code $RC; free space in /tmp: $BEFORE before, $(free) after; room for files: $BEFORE_FILES before, $(files) after"
 exit "$RC"
 """
 

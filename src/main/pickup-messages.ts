@@ -9,12 +9,13 @@ import { promisify } from "node:util";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Message } from "discord.js";
 import type { AskQuestion } from "../ask/ask.ts";
 import { editReopening, errorCode, goneOrRetry, THREAD_ARCHIVED } from "../ask/buttonjanitor.ts";
-import { dropCardCommands } from "../board/dropcards.ts";
+import { dropCardCommands, type DropOutcome } from "../board/dropcards.ts";
 import { parseCards } from "../board/queued.ts";
 import type { PostResult } from "../http.ts";
-import { SECRET_DROP_PATH, type Drop } from "../security/secretdrop.ts";
-import { deleteLeftoverSecretForms, removeSecretForm } from "../security/secretforms.ts";
+import { SECRET_DROP_PATH, type Drop, type Pickup, type SecretCloseResult, type SecretDrops, type SecretKind, type SecretPickups } from "../security/secretdrop.ts";
+import { addSecretForm, deleteLeftoverSecretForms, readSecretForms, removeSecretForm, type SecretForm, secretFormDone } from "../security/secretforms.ts";
 
+export type { DropOutcome };
 const execFileAsync = promisify(execFile);
 
 export interface PickupMessageRef {
@@ -74,18 +75,21 @@ export interface PickupMessageDeps {
 
 export async function finishDropMessage(
   d: Drop,
-  outcome: "received" | "expired",
+  outcome: DropOutcome,
   deps: PickupMessageDeps,
 ): Promise<boolean> {
   if (!d.messageId || !d.channelId) return false;
+  secretFormDone(deps.secretFormsFile, d.messageId, deps.log);
   const ch = await deps.privateChannel(d.channelId).catch(() => null);
   if (!ch) return false;
   const removeForm = deps.removeSecretFormFn ?? removeSecretForm;
   try {
-    if (outcome === "received") {
+    if (outcome !== "expired") {
       await withReopenableThread(ch, () =>
         ch.messages.edit(d.messageId!, {
-          content: `🔐 Received **${d.name}** (${d.chars} characters). Saved on the rig (0600).`,
+          content: outcome === "received"
+            ? `🔐 Received **${d.name}** (${d.chars} characters). Saved on the rig (0600).`
+            : `✅ **${d.name}**: the sign-in is done. This form is closed; nothing was saved.`,
           components: [],
         }),
       );
@@ -149,7 +153,7 @@ export async function updatePickupCopiedMessage(p: CopiedPickupRef, deps: Pickup
 
 export async function finishPickupMessage(
   p: PickupMessageRef,
-  outcome: "cleared" | "expired",
+  outcome: "cleared" | "expired" | "closed",
   deps: PickupMessageDeps,
 ): Promise<void> {
   if (!p.channelId || !p.messageId) return;
@@ -169,6 +173,8 @@ export async function finishPickupMessage(
             content: `🔐 Cleared **${p.name}** (${p.chars} chars${p.copies ? `, copied ${p.copies}x` : ""}). Pickup link removed.`,
             components: [],
           }
+        : outcome === "closed"
+        ? { content: `✅ **${p.name}**: the sign-in is done. The copy page is closed and its value is wiped.`, components: [] }
         : {
             content: `🔐 Expired **${p.name}** (${p.chars} chars). Pickup link removed.`,
             components: [],
@@ -236,10 +242,10 @@ export interface ClearDropCardsDeps {
   execMcFn?: (argv: string[], env: NodeJS.ProcessEnv) => Promise<unknown>;
 }
 
-/** A received or expired secret drop clears the tracker cards waiting on its form message. */
+/** A received, closed or expired secret form clears the tracker cards waiting on its message. */
 export async function clearDropCards(
-  d: Drop,
-  outcome: "received" | "expired",
+  d: Pick<Drop, "name" | "messageId">,
+  outcome: DropOutcome,
   deps: ClearDropCardsDeps,
 ): Promise<void> {
   if (!d.messageId) return;
@@ -257,6 +263,73 @@ export async function clearDropCards(
     }
   } catch (e) {
     deps.log(`secret-drop card update failed: ${(e as Error).message}`);
+  }
+}
+
+export interface SecretCloseDeps {
+  drops: Pick<SecretDrops, "close" | "isLatestExpired">;
+  pickups: Pick<SecretPickups, "close">;
+  /** The Needs-you rows changed. */
+  changed: () => void;
+  /** The owner step behind this Discord message is done. */
+  stepDone: (messageId: string | undefined) => void;
+  clearCards: (d: Pick<Drop, "name" | "messageId">) => Promise<void>;
+  /** Close the "still want to give this secret?" menu of this form name; returns the message ids of the closed menus. */
+  formDone: (name: string) => Promise<string[]>;
+  finishDrop: (d: Drop) => Promise<unknown>;
+  finishPickup: (p: Omit<Pickup, "value">) => void;
+  log: (msg: string) => void;
+}
+
+/**
+ * Card secret-rows-close-on-success (owner 2026-12-28): the job that posted a form or copy page closes it by id when its
+ * sign-in is verified. It wipes the value, removes the Needs-you row and marks the Discord message done. The result never
+ * holds a value. Closing twice is fine (`already`). null: the bot does not know this id.
+ */
+export function closeSecret(kind: SecretKind, id: string, deps: SecretCloseDeps): SecretCloseResult | null {
+  const drop = kind === "drop" ? deps.drops.close(id) : null;
+  const pickup = kind === "pickup" ? deps.pickups.close(id) : null;
+  const r = drop ?? pickup;
+  if (!r) return null;
+  const item = drop ? drop.drop : pickup!.pickup;
+  if (!r.already) {
+    deps.changed();
+    if (drop) void deps.finishDrop(drop.drop);
+    else deps.finishPickup(pickup!.pickup);
+    deps.log(`secret-${kind}: closed "${item.name}" (its sign-in is done)`);
+  }
+  // A copy page that expired or was cleared can still have a card that waits on it.
+  if (!r.already || pickup) {
+    void deps.clearCards(item);
+    deps.stepDone(item.messageId);
+  }
+  if (drop?.drop.state === "expired") void closeExpiredQuestion(drop.drop, deps).catch((e: Error) => deps.log(`expired form menu: ${e.message}`));
+  return { id: item.id, state: item.state, already: r.already };
+}
+
+/** The menu can still be on its way to Discord (`asked`), and a later form of the same name owns the menu of that name. */
+async function closeExpiredQuestion(d: Drop, deps: SecretCloseDeps): Promise<void> {
+  await d.asked;
+  if (!deps.drops.isLatestExpired(d)) return;
+  for (const messageId of await deps.formDone(d.name)) await deps.clearCards({ name: d.name, messageId });
+}
+
+/**
+ * On startup, before cleanupLeftoverSecretForms: forms that ended before this start can still be closed by id. Those the
+ * restart itself ended are asked again (copy pages carry no name); those in `expiredFile` were asked when they expired.
+ */
+export function recallSecretForms(o: { drops: SecretDrops; formsFile: string; expiredFile: string; ask: (f: SecretForm & { name: string }) => Promise<unknown>; log: (msg: string) => void }): void {
+  const recall = (f: SecretForm) => (f.id && f.name ? o.drops.recall({ id: f.id, name: f.name, channelId: f.channelId, messageId: f.messageId }) : null);
+  readSecretForms(o.expiredFile).forEach(recall);
+  for (const f of readSecretForms(o.formsFile)) {
+    if (!f.name) continue;
+    const asked = o.ask({ ...f, name: f.name });
+    const d = recall(f);
+    if (d) {
+      d.asked = asked;
+      addSecretForm(o.expiredFile, f, o.log);
+    }
+    secretFormDone(o.formsFile, f.messageId, o.log);
   }
 }
 

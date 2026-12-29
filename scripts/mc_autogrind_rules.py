@@ -70,7 +70,10 @@ from mc_autogrind_text import (
     _sub_outside_limits_blocks,
     affirmative,
     cut_links,
+    limit_line_cut,
     login_error_cut,
+    named_note_cut,
+    named_text_cut,
     on_task_note_copy,
     quoted_cut,
     risk_text,
@@ -116,6 +119,8 @@ def _gate_eta(rid, reason, c, ctx, *, deps):
             return str(eff.get("until") or "") or None
         if rid == "window":
             return getattr(deps, "mc_gates", mc_gates).next_window_open(str(c.get("window") or ""), now_ms / 1000)
+        if rid == "svc-window" and reason == AFTER_DEPLOY_HOLD:
+            return next_check_window(now_ms / 1000)
         if rid == "svc-window":
             return getattr(deps, "mc_gates", mc_gates).next_window_open("remotevps-deploy", now_ms / 1000)
         if rid == "date-text":  # date_gate holds until the parsed time-of-day, or local midnight for date-only (review r1 #2)
@@ -406,11 +411,11 @@ def cut_referrals(note, *, deps):
         return m.group(0) if risky else " ¦ "
     return REFERRAL.sub(cut, note or "")
 
-def engine_deploy(ctx, raw, stack, *, deps):
+def engine_deploy(ctx, raw, stack, seen=None, *, deps):
     """The engine word of a trading-engine deploy (rules A-E at ENGINE_ONLY), or None. raw = title, note and task file.
     Exact guard rails are cut as in risk_text(); a cut rail that names the engine leaves ⚙ (rule E only)."""
     dep = VERTEX_DEPLOY if stack in deps.VERTEX_STACKS else DEPLOY
-    marked = strip_limits_block(raw)
+    marked = limit_line_cut(strip_limits_block(raw), seen, lambda line: " ⚙. " if ENGINE.search(line) else " ¦ ")
     marked = _sub_outside_limits_blocks(
         marked, lambda s: GUARD_RE.sub(lambda m: (" ⚙" + (m.group(0)[-1] if m.group(0)[-1] in ".;" else "") + " ")
                                        if ENGINE.search(m.group(0)) else " ¦ ", s))
@@ -779,6 +784,107 @@ def classify_card_jobs(c, ctx, *, deps):
                     break
     return ("live", live_refs) if live_refs else ("stale", jobs)
 
+AFTER_DEPLOY_HOLD = "the deploy is done; its check starts only 10:00-13:00 ET on a trading day"
+# The note that a job adds to the end of the task file when its deploy is live. Its first line also tells the next job what not to do.
+_RESUME_NOTE = re.compile(r"(?m)^## Resume note[^\n]*\n+- Do NOT deploy again\.(?=\s)")
+_CHECK_LEFT = re.compile(r"\bLeft: (?:only )?(?:the |a )?(?:same )?read-only (?:\w+ )?(?:probe|check)\b")
+_IS_LIVE = re.compile(r"\bis live\b")
+_NOT_LIVE = re.compile(r"\b(?:not|never) (?:yet )?(?:\w+ )?(?:deployed|live|installed|released)\b|\brefus\w*|\broll(?:ed|s)? back\b", re.I)
+# Every word that can change the service. "start(?!s)": "a timer starts the job" is no step of this job.
+_CHANGE_STEP = re.compile(r"(?<![\w/.-])(?:(?:re-?|un)?deploy(?:s|ed|ing|ment)?|(?:re-?|un)?install\w*|re-?start\w*|start(?!s)\w*|stop\w*|roll\w*|revert\w*|"
+                          r"restor\w*|updat\w*|upgrad\w*|downgrad\w*|promot\w*|push\w*|ship\w*|swap\w*|appl(?:y|ies)|re-?load\w*|bounce|kill\w*|re-?boot\w*|"
+                          r"activat\w*|enabl\w*|disabl\w*|replac\w*|put|merge|switch\w*|bump\w*|publish\w*|copy|scp|rsync|set|go(?:es)? back|patch\w*|delet\w*|remov\w*|chang\w*|modif\w*|add|edit\w*|write|migrat\w*|recycl\w*|"
+                          r"(?:re-?)?launch\w*|cut-?over|cut over|upload\w*|turn(?:s|ed|ing)? (?:on|off)|re-?set\w*|overwrit\w*|(?:take|bring|get)s?|again|steps|systemctl|compose|docker|nssm|sc\.exe|\w+-Service)(?![\w/-])"
+                          r"|(?<![\w-])(?=[\w-]*(?:install|update|deploy|upgrade|release|restart|rollback))[\w-]++\.(?:sh|ps1|py|ts)\b", re.I)
+_RELEASE_STEP = re.compile(r"(?<![\w/.-])releas(?:e|es|ing)(?![\w/-])", re.I)
+AFTER_DEPLOY_DAYS = 7
+_TASK_GRACE_MS = 60_000  # the job writes the task note and the receipt one after the other
+# The only card notes that say nothing new after the receipt: the text that mc-autoclear R11 writes from it, the hold note of the
+# mc-spawn queue, or this plain sentence.
+_NOTE_FLAG = re.compile(r"\[(?:waits until|reconcile:)[^\[\]\n]{0,300}\]")
+_NOTE_RECEIPT = re.compile(r"🧾 Receipt blocked(?: \([^()\n]*\))?: ")
+_NOTE_JOB = re.compile(r" \(job was [\w:, -]{1,200}\)$")
+_NOTE_QUEUE = re.compile(r"🛡️ mc-spawn queue did not start this sweep hand-off \([^()\n]{0,120}\): ¦")
+_NOTE_PLAIN = re.compile(r"Deploy is live\. Only the read-only (?:\w+ )?(?:probe|check) is left\."
+                         r"(?: It needs market hours(?:: timer [\w-]+ starts the job [\d: -]+ New York time)?\.)?")
+
+def note_adds_nothing(note, rec, card_id=None):
+    """True for an empty note, _NOTE_PLAIN, the queue's own hold note, or the R11 text of receipt `rec` (cut or whole)."""
+    s = " ".join(_NOTE_FLAG.sub(" ", strip_self_holds(note, is_note=True, card_id=card_id)).split())
+    m = _NOTE_RECEIPT.match(s)
+    if not m:
+        return not s or bool(_NOTE_PLAIN.fullmatch(s) or _NOTE_QUEUE.fullmatch(s))
+    said = " ".join(str(rec.get("summary") or "").split()).rstrip(". ")
+    ev = "; ".join(str(x) for x in (rec.get("evidence") or []) if x)
+    full = " ".join((said + "." + (f" Evidence: {ev}." if ev else "") + " Verified: live run.").split())
+    s = s[m.end():]
+    if s.endswith("…"):
+        cut = s[:-1].rstrip()
+        return bool(cut) and full.startswith(cut)
+    return _NOTE_JOB.sub("", s) in (full, said, said + ".")
+
+def after_deploy_check(c, ctx, *, deps):
+    """_deploy_is_done(), or False when a field cannot be read: a damaged receipt must not stop the run."""
+    try:
+        return _deploy_is_done(c, ctx, deps)
+    except (ValueError, OverflowError, TypeError, AttributeError):
+        return False
+
+def _deploy_is_done(c, ctx, deps):
+    """True when the deploy of a released service-deploy card is done and only a read-only check in the open market is left
+    (card autogrind-deploy-done-probe-left). All must be true, else the usual deploy window applies:
+    1. the host release record is older than the active blocked receipt, and the receipt is at most AFTER_DEPLOY_DAYS old;
+    2. the receipt was verified live, says "is live" and "Left: ... read-only probe|check", names no step that changes the
+       service, and waits for a time in a regular session (09:30 to the close);
+    3. the task file ends with a resume note that opens with "- Do NOT deploy again.", and nobody changed the file after the
+       receipt (a newer order would be there);
+    4. the resume note and the title name no step that changes the service, and the card note says nothing new."""
+    g = getattr(deps, "mc_gates", mc_gates)
+    cid = str(c.get("id") or "")
+    recs = ctx.get("receipts")  # the mc-spawn queue and the Start press give none: read the file
+    rec = g.active_blocked_receipt(c, recs.get(cid) if recs is not None else deps._read_receipt_file(cid))
+    if not rec or str(rec.get("verified") or "").strip().lower() != "live":
+        return False
+    said, ts, now_ms = str(rec.get("summary") or ""), deps._valid_ts_ms(rec), ctx.get("now") or time.time() * 1000
+    if not (_IS_LIVE.search(said) and _CHECK_LEFT.search(said)) or _NOT_LIVE.search(said) or _CHANGE_STEP.search(said) or _RELEASE_STEP.search(said):
+        return False
+    released = getattr(deps, "mc_release_store", mc_release_store).granted_at(cid)
+    if not released or not released < ts <= now_ms or now_ms - ts > AFTER_DEPLOY_DAYS * 86_400_000:
+        return False
+    until = datetime.datetime.fromisoformat(str(rec.get("until") or ""))  # no time: ValueError
+    t = g._et(until) if until.tzinfo else None  # a time without a zone is unclear
+    if t is None or not g.is_trading_day(t.date()) or not 9 * 60 + 30 <= t.hour * 60 + t.minute < g.close_min(t.date()):
+        return False
+    task = str(ctx.get("taskText") or "")
+    marks = list(_RESUME_NOTE.finditer(task))
+    if len(marks) != 1:
+        return False
+    rest = task[marks[0].end():]
+    if re.search(r"(?m)^#{1,6}[ \t]", rest) or _CHANGE_STEP.search(rest) or _RELEASE_STEP.search(rest) \
+            or _CHANGE_STEP.search(str(c.get("t") or "")) or not note_adds_nothing(str(c.get("n") or ""), rec, cid):
+        return False
+    try:
+        return os.stat(deps.task_path(c)).st_mtime * 1000 <= ts + _TASK_GRACE_MS
+    except OSError:
+        return False
+
+def check_window_open(now=None):
+    """10:00-13:00 ET on an NYSE trading day: the market is open, also on an early-close day. Only for a read-only check: the
+    job must not deploy then (market_hours). No ET clock = closed."""
+    t = mc_gates._et(now)
+    return t is not None and mc_gates.is_trading_day(t.date()) and 10 * 60 <= t.hour * 60 + t.minute < 13 * 60
+
+def next_check_window(now_s):
+    """ISO time of the next check_window_open (now, when it is open)."""
+    t = mc_gates._et(now_s)
+    if t is None or check_window_open(now_s):
+        return t.replace(microsecond=0).isoformat() if t else None
+    for k in range(0, 11):
+        d = (t + datetime.timedelta(days=k)).replace(hour=10, minute=0, second=0, microsecond=0)
+        if d > t and mc_gates.is_trading_day(d.date()):
+            return d.isoformat()
+    return None
+
 def skip_reason(c, ctx, *, deps):
     """Why this planned/backlog card must not start automatically, or None. ctx: byId, holds, cfg, queued (card ids in
     the mc-spawn queue), recent ({card: (tsMs, result)} autogrind starts), now (ms), freeze (reason or None), stack."""
@@ -875,7 +981,7 @@ def skip_reason(c, ctx, *, deps):
     secrets_note, secrets_task = status_cut(clean_note), on_task_note_copy(status_cut, clean_task)
     if (_hit(ctx, deps.STOPNOTE, note) or (not auto_ok and _hit(ctx, re.compile(r"(?<![\w-])paused(?![\w-])", re.I), clean_note[:200]))) and _gate(ctx, "paused"):
         return "paused/stopped by owner"
-    if (any(MANUAL_TAGS.match(t) for t in tg) or _hit(ctx, MANUAL_TEXT, text + " " + clean_note) or re.match(r"owner-", cid)) and _gate(ctx, "owner-manual"):
+    if (any(MANUAL_TAGS.match(t) for t in tg) or _hit(ctx, MANUAL_TEXT, text + " " + named_note_cut(clean_note, cid)) or re.match(r"owner-", cid)) and _gate(ctx, "owner-manual"):
         return "owner-manual"
     unquoted_note = _SINGLE_QUOTED.sub(" ¦ ", quoted_cut(clean_note))
     iso_note = unquoted_note
@@ -1005,7 +1111,7 @@ def skip_reason(c, ctx, *, deps):
     if c.get("autoApproved") and auto_ok and not gate_approved:
         # The approval ended (his no, a Reverse, a new gate question), and the release it wrote is still on the card.
         g_ = getattr(deps, "mc_gates", mc_gates)
-        if ("owner-no" in (c.get("gateSeen") or []) or g_.answer_is_no(note) or not g_.OWNER_ANSWERED.search(note)) and _gate(ctx, "owner-input"):
+        if ("owner-no" in (c.get("gateSeen") or []) or g_.answer_is_no(note) or g_.answer_has_words(note) or not g_.OWNER_ANSWERED.search(note)) and _gate(ctx, "owner-input"):
             return "the approval without a menu has ended (waits for the owner)"
     if c.get("autoApproved"):
         g_ = getattr(deps, "mc_gates", mc_gates)  # a queued brief or resume text can be older than the task file: read both
@@ -1055,19 +1161,27 @@ def skip_reason(c, ctx, *, deps):
     svc_now = ctx.get("nowDt")
     if svc_now is None and ctx.get("now"):
         svc_now = ctx["now"] / 1000
-    if service_peeled and (svc_rec or not hs_done) and not deps.service_start_ok(svc_now) and _gate(ctx, "svc-window"):
+    # Card autogrind-deploy-done-probe-left: the deploy is live and only a check in the open market is left. The deploy window
+    # is the wrong time for it: a start at night can never do the check.
+    checks_only = service_peeled and _call(deps, "after_deploy_check", after_deploy_check, c, ctx)
+    if checks_only and not check_window_open(svc_now) and _gate(ctx, "svc-window"):
+        return AFTER_DEPLOY_HOLD
+    if service_peeled and not checks_only and (svc_rec or not hs_done) and not deps.service_start_ok(svc_now) and _gate(ctx, "svc-window"):
         return "service deploy starts only after the close until 04:00 ET or on days the market is closed (owner 11-16: no deploy in market hours)"
     trusted = (declared in ("code", "research") or service or ingest) and auto_ok
     raw = text + " " + clean_note + "\n" + clean_task
     # Card owner-gate-false-positives-1127: the card ID is a slug ("portfolio-member-orders-403",
     # "vertex-restart-when-idle-flake"), not an instruction, so the action rules read the title, note and task only.
-    risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n" + quoted_cut(that_choice_cut(clean_task)))
+    # Card autogrind-deploy-done-probe-left: exact text of this one card that only names an order, a flag or a code folder.
+    act_note, act_task = named_note_cut(clean_note, cid), named_text_cut(clean_task, cid)
+    seen = title + "\n" + act_note + "\n" + act_task
+    risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, act_note)) + "\n" + quoted_cut(that_choice_cut(act_task)))
     # Owner 2026-11-15 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000876609536):
     # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
     # VERTEX_ORDERS noun rule ("user orders" text in UI code); every order/arm verb and deploy rule still runs.
-    cut = risk_text(risk)
+    cut = risk_text(risk, seen)
     # The same text for the secrets rule, without our own worker's login errors (card autogrind-false-holds).
     secrets_text = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, secrets_note)) + "\n" + quoted_cut(secrets_task))
     # Card autogrind-vertex-only-block-live-arm: ARM_REF reads uncut title+note+task (catching quoted/tabled scripts & endpoints)
@@ -1089,8 +1203,8 @@ def skip_reason(c, ctx, *, deps):
         owner_safe = structured and field_risk in getattr(deps, "mc_gates", mc_gates).SAFE and str(c.get("riskBy") or "").strip().lower() == "owner"
         # Declared card: the action rules read affirmative text only (no card id, links, negated sentences or limit
         # sections); the topic-only rules (bare deploy/secret/order nouns, elapsed-time phrases, kb stack) do not run.
-        aff = affirmative(strip_limits_and_rails_lines(cut_links(str(c.get("t") or "") + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n"
-                                    + quoted_cut(that_choice_cut(clean_task)))))
+        aff = affirmative(strip_limits_and_rails_lines(limit_line_cut(cut_links(str(c.get("t") or "") + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, act_note)) + "\n"
+                                    + quoted_cut(that_choice_cut(act_task))), seen)))
         acut = risk_text(aff)
         if not owner_safe:
             if vertex_stack:
@@ -1147,7 +1261,7 @@ def skip_reason(c, ctx, *, deps):
         return "trading orders/arming"
     if trading and not service and _hit(ctx, VERTEX_DEPLOY, _flat(cut)) and _gate(ctx, "engine-deploy"):
         return "trading engine deploy"  # a trading-stack card: any deploy word skips (eb880b4, kept)
-    eng = _call(deps, "engine_deploy", engine_deploy, ctx, risk, "vertex" if (vertex_stack or trading) else stack)  # (service deploys returned above)
+    eng = _call(deps, "engine_deploy", engine_deploy, ctx, risk, "vertex" if (vertex_stack or trading) else stack, seen)  # (service deploys returned above)
     if eng and _gate(ctx, "engine-deploy"):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
@@ -1301,7 +1415,7 @@ def _is_agent_skip_stack_work(c, stack, declared, auto_ok, text, clean_note, tg,
     cid = c.get("id") or ""
     if c.get("owner") in (True, "true", "1", 1):
         return False
-    if any(MANUAL_TAGS.match(t) for t in tg) or MANUAL_TEXT.search(text + " " + clean_note) or re.match(r"owner-", cid):
+    if any(MANUAL_TAGS.match(t) for t in tg) or MANUAL_TEXT.search(text + " " + named_note_cut(clean_note, cid)) or re.match(r"owner-", cid):
         return False
     if auto_ok or declared == "code":
         return True
@@ -1444,5 +1558,5 @@ def pick(cards, ctx, free, *, deps):
         free[stack] = max(0, free.get(stack, 0) - 1)
     return starts, skipped
 
-_PURE_EXPORTS = ('PEEL_MAX', '_gate', 'NEIGHBOR', 'STRATEGY', 'HISTORY_ROUTE', 'WEB_ROUTE', 'NEGATION', '_ROUTE_STOP', 'DEPLOY_BACKREF', '_BARE_START', 'DEPLOY_BARE', '_FENCE', '_ITEM', '_ABBR', '_SENT_END', 'ENGINE_REF', '_WIN_AFTER_RE', '_STRAT_STOP_RE', '_PLACE', 'REFERRAL', 'RECEIPT_NOTE', 'SECRET_TAGS', 'SECRET_GUARD', 'SECRET_NEED', 'SECRET_VIA', 'SECRET_GUARD_SPAN', 'LOGIN_TEST_STEP', 'KB', 'MONTHS', 'DATE_GATE', '_HERDR_ID_RE', '_JOB_RECENT_S', 'ENGINE_VERB', 'QVPS_VERB', 'NO_DEPLOY', '_QVPS_DEPLOY_NOUN')
-_STATEFUL_EXPORTS = ('_gate_eta', 'gates_of', 'card_gates', 'write_gates', '_prose_units', '_units', '_route_window', '_route_attached', '_weak_excused', '_unit_engine', 'cut_referrals', 'engine_deploy', 'secrets_hit', '_tz_for_token', 'date_gate', 'owner_gate_words', '_read_running_snapshot', '_iso_epoch_s', 'classify_card_jobs', 'skip_reason', 'sandbox_reach', 'queue_gate', 'after_risk', 'engine_sentence', 'declared_risk', 'deploy_line', 'pick')
+_PURE_EXPORTS = ('AFTER_DEPLOY_HOLD', 'note_adds_nothing', 'check_window_open', 'next_check_window', 'PEEL_MAX', '_gate', 'NEIGHBOR', 'STRATEGY', 'HISTORY_ROUTE', 'WEB_ROUTE', 'NEGATION', '_ROUTE_STOP', 'DEPLOY_BACKREF', '_BARE_START', 'DEPLOY_BARE', '_FENCE', '_ITEM', '_ABBR', '_SENT_END', 'ENGINE_REF', '_WIN_AFTER_RE', '_STRAT_STOP_RE', '_PLACE', 'REFERRAL', 'RECEIPT_NOTE', 'SECRET_TAGS', 'SECRET_GUARD', 'SECRET_NEED', 'SECRET_VIA', 'SECRET_GUARD_SPAN', 'LOGIN_TEST_STEP', 'KB', 'MONTHS', 'DATE_GATE', '_HERDR_ID_RE', '_JOB_RECENT_S', 'ENGINE_VERB', 'QVPS_VERB', 'NO_DEPLOY', '_QVPS_DEPLOY_NOUN')
+_STATEFUL_EXPORTS = ('_gate_eta', 'gates_of', 'card_gates', 'write_gates', '_prose_units', '_units', '_route_window', '_route_attached', '_weak_excused', '_unit_engine', 'cut_referrals', 'engine_deploy', 'secrets_hit', '_tz_for_token', 'date_gate', 'owner_gate_words', '_read_running_snapshot', '_iso_epoch_s', 'classify_card_jobs', 'after_deploy_check', 'skip_reason', 'sandbox_reach', 'queue_gate', 'after_risk', 'engine_sentence', 'declared_risk', 'deploy_line', 'pick')

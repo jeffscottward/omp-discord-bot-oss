@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 243,
-  "edgeCount": 730,
+  "moduleCount": 244,
+  "edgeCount": 732,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9272
+      "lines": 9295
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -18,7 +18,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "lines": 1438
+      "lines": 1441
     },
     {
       "path": "src/jobs/omp.ts",
@@ -101,6 +101,10 @@
       "lines": 786
     },
     {
+      "path": "src/http.ts",
+      "lines": 765
+    },
+    {
       "path": "src/ops/aar-queue.ts",
       "lines": 756
     },
@@ -110,10 +114,6 @@
     },
     {
       "path": "src/channels/mcclean.ts",
-      "lines": 750
-    },
-    {
-      "path": "src/http.ts",
       "lines": 750
     },
     {
@@ -161,6 +161,10 @@
       "lines": 600
     },
     {
+      "path": "src/security/secretdrop.ts",
+      "lines": 593
+    },
+    {
       "path": "src/config.ts",
       "lines": 589
     },
@@ -185,10 +189,6 @@
       "lines": 546
     },
     {
-      "path": "src/security/secretdrop.ts",
-      "lines": 544
-    },
-    {
       "path": "src/machines/run-turn.machine.ts",
       "lines": 538
     },
@@ -208,15 +208,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10763
+      "lines": 10801
     },
     "src/ask": {
       "modules": 25,
-      "lines": 8035
+      "lines": 8073
     },
     "src/board": {
       "modules": 27,
-      "lines": 10245
+      "lines": 10248
     },
     "src/channels": {
       "modules": 13,
@@ -240,7 +240,7 @@
     },
     "src/main": {
       "modules": 12,
-      "lines": 2970
+      "lines": 3055
     },
     "src/mirror": {
       "modules": 12,
@@ -267,8 +267,8 @@
       "lines": 2051
     },
     "src/security": {
-      "modules": 12,
-      "lines": 2625
+      "modules": 13,
+      "lines": 2716
     },
     "src/skilleval": {
       "modules": 8,
@@ -296,7 +296,7 @@
       "path": "src/ask/ask.ts",
       "fanIn": 20,
       "fanOut": 7,
-      "lines": 1438
+      "lines": 1441
     },
     {
       "path": "src/core/turbo-log.ts",
@@ -350,7 +350,7 @@
       "path": "src/ask/reask.ts",
       "fanIn": 9,
       "fanOut": 1,
-      "lines": 463
+      "lines": 465
     },
     {
       "path": "src/board/queued.ts",
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9272
+      "lines": 9295
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -392,9 +392,9 @@
     },
     {
       "path": "src/http.ts",
-      "fanOut": 15,
+      "fanOut": 16,
       "fanIn": 3,
-      "lines": 750
+      "lines": 765
     },
     {
       "path": "src/format/outbound.ts",
@@ -442,7 +442,7 @@
       "path": "src/main/owner-questions.ts",
       "fanOut": 10,
       "fanIn": 1,
-      "lines": 331
+      "lines": 343
     },
     {
       "path": "src/router/stackroute.ts",
@@ -531,7 +531,7 @@
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1438,
+      "lines": 1441,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -769,7 +769,7 @@
     {
       "path": "src/ask/reask.ts",
       "cluster": "src/ask",
-      "lines": 463,
+      "lines": 465,
       "imports": [
         "src/ask/card-gate.ts"
       ],
@@ -827,7 +827,7 @@
     {
       "path": "src/ask/textanswer.ts",
       "cluster": "src/ask",
-      "lines": 175,
+      "lines": 208,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/reask.ts",
@@ -910,7 +910,7 @@
     {
       "path": "src/board/dropcards.ts",
       "cluster": "src/board",
-      "lines": 22,
+      "lines": 25,
       "imports": [
         "src/board/queued.ts"
       ],
@@ -1879,7 +1879,7 @@
     {
       "path": "src/http.ts",
       "cluster": "src",
-      "lines": 750,
+      "lines": 765,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
@@ -1895,7 +1895,8 @@
         "src/ops/aar-queue.ts",
         "src/ops/triage.ts",
         "src/router/reportstack.ts",
-        "src/runtime/observability-http.ts"
+        "src/runtime/observability-http.ts",
+        "src/security/secretdrop.ts"
       ],
       "importedBy": [
         "src/main.ts",
@@ -2351,7 +2352,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9272,
+      "lines": 9295,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2599,7 +2600,7 @@
     {
       "path": "src/main/owner-questions.ts",
       "cluster": "src/main",
-      "lines": 331,
+      "lines": 343,
       "imports": [
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
@@ -2641,7 +2642,7 @@
     {
       "path": "src/main/pickup-messages.ts",
       "cluster": "src/main",
-      "lines": 288,
+      "lines": 361,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/buttonjanitor.ts",
@@ -3730,16 +3731,27 @@
       ]
     },
     {
+      "path": "src/security/secretclose.ts",
+      "cluster": "src/security",
+      "lines": 35,
+      "imports": [
+        "src/security/secretdrop.ts"
+      ],
+      "importedBy": []
+    },
+    {
       "path": "src/security/secretdrop.ts",
       "cluster": "src/security",
-      "lines": 544,
+      "lines": 593,
       "imports": [
         "src/ops/tailscale-serve.ts",
         "src/security/secretfields.ts"
       ],
       "importedBy": [
+        "src/http.ts",
         "src/main.ts",
-        "src/main/pickup-messages.ts"
+        "src/main/pickup-messages.ts",
+        "src/security/secretclose.ts"
       ]
     },
     {
@@ -3754,7 +3766,7 @@
     {
       "path": "src/security/secretforms.ts",
       "cluster": "src/security",
-      "lines": 80,
+      "lines": 87,
       "imports": [],
       "importedBy": [
         "src/main.ts",
@@ -5291,6 +5303,11 @@
       "from": "src/http.ts",
       "to": "src/runtime/observability-http.ts",
       "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/security/secretdrop.ts",
+      "typeOnly": true
     },
     {
       "from": "src/jobs/compactbase.ts",
@@ -7508,6 +7525,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/security/secretclose.ts",
+      "to": "src/security/secretdrop.ts",
+      "typeOnly": true
+    },
+    {
       "from": "src/security/secretdrop.ts",
       "to": "src/ops/tailscale-serve.ts",
       "typeOnly": false
@@ -7699,10 +7721,10 @@
       "kit/bin"
     ],
     "moduleCount": 95,
-    "totalLines": 81813,
-    "edgeCount": 268,
-    "topLevelEdgeCount": 200,
-    "lazyEdgeCount": 68,
+    "totalLines": 82298,
+    "edgeCount": 270,
+    "topLevelEdgeCount": 201,
+    "lazyEdgeCount": 69,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7743,7 +7765,7 @@
       },
       {
         "path": "kit/bin/mc",
-        "lines": 3272
+        "lines": 3275
       },
       {
         "path": "scripts/mc-boat-worker",
@@ -7751,7 +7773,7 @@
       },
       {
         "path": "scripts/mc_missing_repo.py",
-        "lines": 2295
+        "lines": 2297
       },
       {
         "path": "scripts/mc_push_broker.py",
@@ -7763,27 +7785,31 @@
       },
       {
         "path": "kit/bin/mc-autoclear",
-        "lines": 2056
+        "lines": 2082
       },
       {
         "path": "scripts/mc-unblock",
         "lines": 1941
       },
       {
+        "path": "scripts/mc_autogrind_text.py",
+        "lines": 1899
+      },
+      {
+        "path": "scripts/mc_gates.py",
+        "lines": 1823
+      },
+      {
         "path": "scripts/mc-harness-evals",
         "lines": 1809
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 1801
-      },
-      {
-        "path": "scripts/mc_autogrind_text.py",
-        "lines": 1783
-      },
-      {
         "path": "kit/bin/mc_prguard.py",
-        "lines": 1782
+        "lines": 1791
+      },
+      {
+        "path": "kit/bin/mc_orphans.py",
+        "lines": 1625
       },
       {
         "path": "scripts/mc_autogrind_repo.py",
@@ -7792,6 +7818,10 @@
       {
         "path": "scripts/mc_outcomes.py",
         "lines": 1568
+      },
+      {
+        "path": "scripts/mc_autogrind_rules.py",
+        "lines": 1562
       },
       {
         "path": "scripts/mc-autogrind",
@@ -7806,28 +7836,20 @@
         "lines": 1545
       },
       {
-        "path": "kit/bin/mc_orphans.py",
-        "lines": 1511
-      },
-      {
         "path": "scripts/mc-audit",
         "lines": 1507
       },
       {
-        "path": "scripts/mc_autogrind_rules.py",
-        "lines": 1448
+        "path": "scripts/mc_host_steps.py",
+        "lines": 1223
       },
       {
-        "path": "scripts/mc_host_steps.py",
-        "lines": 1222
+        "path": "scripts/mc_releasable.py",
+        "lines": 1176
       },
       {
         "path": "scripts/mc_repo_route.py",
         "lines": 1137
-      },
-      {
-        "path": "scripts/mc_releasable.py",
-        "lines": 1130
       },
       {
         "path": "scripts/mc_spawn_lanes.py",
@@ -7835,7 +7857,7 @@
       },
       {
         "path": "scripts/mc-mac-worker",
-        "lines": 1071
+        "lines": 1073
       },
       {
         "path": "scripts/mc_boat_gitlab.py",
@@ -7883,7 +7905,7 @@
       },
       {
         "path": "scripts/mc_mac.py",
-        "lines": 704
+        "lines": 717
       },
       {
         "path": "scripts/mc_autogrind_stale.py",
@@ -7923,7 +7945,7 @@
       },
       {
         "path": "kit/bin/mc-orphanheal",
-        "lines": 503
+        "lines": 512
       }
     ]
   }

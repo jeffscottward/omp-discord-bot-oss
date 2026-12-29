@@ -487,9 +487,9 @@ class Watch(Base):
         self.w._tick(self.st, now, force, lambda: None)
         return len(self.posts)
 
-    def answer(self, option):
+    def answer(self, *options):
         s = self.asks["sets"].pop()
-        self.asks["closed"].append({**s, "answered": True, "answers": {"q": [option]}, "closedAt": 0})
+        self.asks["closed"].append({**s, "answered": True, "answers": {"q": list(options)}, "closedAt": 0})
 
     def relogin(self, left):
         self.text["rig"] = f"  ▲ a@x.com · Jeff Ward — re-login within {left} (refresh token expires)\n"
@@ -549,6 +549,16 @@ class Watch(Base):
         write(self.w.result_file("boat:a@x.com"), '{"ok": true}')
         self.assertEqual(self.tick(NOW + 700), 2)
         self.assertEqual(self.st["logins"], {})
+
+    def test_typed_words_beside_the_button(self):
+        for words, runs in (("Other: start it, I am at my desk", 1), ("Other: yes, send it today, I am back", 1), ("Other: start it, but not today", 0), ("Other: the first, after dinner", 0)):
+            with self.subTest(words):
+                self.setUp()
+                make_db(self.boat_db, [("a@x.com", EXPIRED, 1)])
+                self.tick()
+                self.answer(self.w.START, words)
+                self.tick(NOW + 60)
+                self.assertEqual(len(self.runs), runs)
 
     def test_renewed_another_way_closes_the_menu(self):
         make_db(self.boat_db, [("a@x.com", EXPIRED, 1)])

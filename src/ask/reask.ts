@@ -214,7 +214,9 @@ export function leavesOpen(text: string): boolean {
  * a button pick counts only when its label is itself a deferral ("⏳ Test later"); a "do this first" pick or reply (isGoBack) also leaves it open; every other pick is an answer.
  */
 export function isOpenAnswer(answer: string[]): boolean {
-  return answer.length > 0 && answer.every((a) => (/^\s*other:/i.test(a) ? leavesOpen(a) || isComplaint(a) || isGoBack(a) : DEFER_LABEL.test(a) || isGoBack(a)));
+  // His words beside a picked deferral ("⏳ Not now", "Other: the second one, I am in a meeting") do not make it an answer.
+  const labels = answer.filter((a) => !/^\s*other:/i.test(a));
+  return answer.length > 0 && (labels.length ? labels : answer).every((a) => (/^\s*other:/i.test(a) ? leavesOpen(a) || isComplaint(a) || isGoBack(a) : DEFER_LABEL.test(a) || isGoBack(a)));
 }
 
 // Card reask-goback-answers (EGM review of reask-filter-card-gate, finding D1, 2026-11-14): a "do this first" answer

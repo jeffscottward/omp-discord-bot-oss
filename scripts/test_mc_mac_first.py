@@ -670,6 +670,47 @@ class Rules(unittest.TestCase):
         self.assertIn("memory", mc_mac._space_problem(f"tmp-kb={tmp}\nmem-kb={mem - 1}\n", 3))
         self.assertIn("/tmp", mc_mac._space_problem(f"tmp-kb={tmp - 1}\nmem-kb={mem}\n", 3))
 
+    def test_free_files(self):
+        """card mac-worker-tmp-inodes: the tmpfs /tmp of the Mac was out of files with 18 GB free."""
+        room = f"tmp-kb={10**9}\nmem-kb={10**9}\n"
+        need = mc_mac.MIN_TMP_FILES
+        self.assertIsNone(mc_mac._space_problem(room))  # no line: /tmp has no file limit
+        self.assertIsNone(mc_mac._space_problem(room + f"tmp-files={need}\n"))
+        why = mc_mac._space_problem(room + "tmp-files=154387\n")
+        self.assertEqual(why, f"/tmp has room for 154,387 more files (minimum {need:,})")
+        need3 = need + 3 * mc_mac.GROW_TMP_FILES
+        self.assertIsNone(mc_mac._space_problem(room + f"tmp-files={need3}\n", 3))
+        self.assertIn("3 new jobs still grow", mc_mac._space_problem(room + f"tmp-files={need3 - 1}\n", 3))
+        # how many may start now: each start keeps room for the files of one more job
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "h")
+            mc_mac._write_health_cache(path, {"checkedMs": 1000, "space": room + f"tmp-files={need + 2 * mc_mac.GROW_TMP_FILES}\n"})
+            self.assertEqual(mc_mac.mac_room(0, path, now_ms=2000), 3)
+            self.assertEqual(mc_mac.mac_room(2, path, now_ms=2000), 1)
+            self.assertEqual(mc_mac.mac_room(3, path, now_ms=2000), 0)
+
+    def test_probe_reads_files(self):
+        """The probe prints tmp-files only for a /tmp with a file limit (df -Pi shows 0 inodes on btrfs)."""
+        seen = []
+        with mock.patch.object(mc_mac, "_broker_problem", lambda: None), \
+                mock.patch.object(mc_mac.subprocess, "run", lambda cmd, **k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 1, "", "x")):
+            mc_mac._ssh_probe_mac("mac")
+        script = seen[0][-1]
+        for inodes, want in (("1048576 894189 154387", "tmp-files=154387"), ("0 0 0", None)):
+            with tempfile.TemporaryDirectory() as td:
+                for name, body in (("df", 'echo "Filesystem Inodes IUsed IFree Use% Mounted"\n'
+                                          f'if [ "$1" = -Pi ]; then echo "tmpfs {inodes} 86% /tmp"; else echo "tmpfs 1 1 19000000 1% /tmp"; fi'),
+                                   ("omp", "true"), ("uname", "echo Linux")):
+                    with open(os.path.join(td, name), "w") as f:
+                        f.write(f"#!/bin/bash\n{body}\n")
+                    os.chmod(os.path.join(td, name), 0o755)
+                out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                     env={**os.environ, "HOME": td, "PATH": f"{td}:{os.environ['PATH']}"}).stdout
+                self.assertIn("mac-ready\ntmp-kb=19000000\nmem-kb=", out)
+                lines = [ln for ln in out.splitlines() if ln.startswith("tmp-files=")]
+                self.assertEqual(lines, [want] if want else [])
+                self.assertEqual(mc_mac._space_problem(out) is not None, want is not None)
+
     def test_growing_jobs(self):
         now, old = 10**12, 10**12 - mc_mac.GROW_MS
         with tempfile.TemporaryDirectory() as td, \

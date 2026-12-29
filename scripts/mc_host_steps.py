@@ -1092,10 +1092,11 @@ def undo_due(recs: list[dict[str, Any]], asks: dict[str, Any]) -> list[dict[str,
     newest one of the card that asked this question before the menu came."""
     out: list[dict[str, Any]] = []
     for s in [*(asks.get("sets") or []), *(asks.get("closed") or [])]:
-        if not isinstance(s, dict) or s.get("answerVia") != "pick" or s.get("cancelled") or not isinstance(s.get("createdAt"), (int, float)):
+        if not isinstance(s, dict) or s.get("answerVia") not in ("pick", "other") or s.get("cancelled") or not isinstance(s.get("createdAt"), (int, float)):
             continue
         for q in s.get("questions") or []:
-            if not isinstance(q, dict) or (s.get("answers") or {}).get(q.get("id")) != [UNDO_LABEL]:
+            # Typed "undo it, it broke my mail" is stored as [UNDO_LABEL, "Other: ..."]: it undoes too. An undo is always the safe side.
+            if not isinstance(q, dict) or ((s.get("answers") or {}).get(q.get("id")) or [None])[0] != UNDO_LABEL:
                 continue
             asked = [r for r in recs if r.get("question") and r["card"] == s.get("card") and r["question"] in str(q.get("question") or "")
                      and r.get("postedAt", 0) < s["createdAt"]]

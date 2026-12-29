@@ -466,12 +466,59 @@ class E2E(unittest.TestCase):
         self.assertEqual(ids["e2e-live"].get("l"), url)
         self.assertNotIn("pr-sweep-unowned", ids)
 
+    def test_live_claim_owns_pr(self):
+        """card orphan-sweep-skip-live-claims: a live claim owns the PR and sets an empty link; a done card's claim does not."""
+        gh = "https://github.com/owner/omp-discord-bot/pull/"
+        d = json.load(open(self.items))
+        d["items"] += [{"id": "e2e-claim-pr", "t": "a", "area": "mc", "s": "running"},
+                       {"id": "e2e-claim-branch", "t": "b", "area": "mc", "s": "running", "l": gh + "1"},
+                       {"id": "e2e-claim-old", "t": "c", "area": "mc", "s": "running"},
+                       {"id": "e2e-claim-review", "t": "e", "area": "mc", "s": "running", "n": gh + "96 is open"},
+                       {"id": "pr-sweep-unowned", "t": "d", "area": "mc", "s": "running", "l": "x"}]
+        json.dump(d, open(self.items, "w"))
+        now = int(time.time() * 1000)
+        row = lambda res, card, ts=now: {"resource": res, "card": card, "pane": "", "ts": ts, "renewed": ts}  # noqa: E731
+        json.dump({"claims": [row("pr:omp-discord-bot#90", "e2e-claim-pr"), row("branch:omp-discord-bot:ws/b", "e2e-claim-branch"),
+                              row("pr:omp-discord-bot#92", "e2e-merged"),  # done card
+                              row("pr:omp-discord-bot#93", "e2e-claim-old", now - 3 * 3600_000),  # no sign of life for 3 h
+                              row("pr:omp-discord-bot#95", "e2e-claim-review"),  # its own PR is #96
+                              row("pr:omp-discord-bot#94", "pr-sweep-unowned")], "status": {}, "waits": []},
+                  open(os.path.join(self.d, "coord.json"), "w"))
+        json.dump([{"repo": "owner/omp-discord-bot", "num": str(n), "url": gh + str(n), "title": "t", "body": "", "head": h}
+                   for n, h in ((90, "ws/a"), (91, "ws/b"), (92, "ws/c"), (93, "ws/d"), (94, "ws/e"), (95, "ws/f"), (96, "ws/g"))],
+                  open(self.env["MC_ORPHAN_SWEEP"], "w"))
+        self.env.update(MC_ORPHAN_SWEEP_HOURS="0", MC_COORD=os.path.join(self.d, "coord.json"), HOME=self.d)  # HOME: no real checkouts
+        r = self.run_heal()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dig = open(os.path.join(self.d, "pr-sweep.md")).read()
+        self.assertEqual([n for n in range(90, 97) if gh + str(n) in dig], [92, 93, 94])
+        ids = self.ids()
+        self.assertEqual(ids["e2e-claim-pr"].get("l"), gh + "90")
+        self.assertEqual(ids["e2e-claim-branch"]["l"], gh + "1")  # a filled link stays
+        self.assertFalse(ids["e2e-claim-review"].get("l"))
+        self.assertFalse(ids["e2e-claim-old"].get("l")); self.assertFalse(ids["e2e-merged"]["l"].endswith("/92"))
+
+    def test_claims_unreadable_keeps_digest(self):
+        json.dump([{"repo": "a/b", "num": "1", "url": "https://github.com/a/b/pull/1", "title": "t", "body": "", "head": ""}],
+                  open(self.env["MC_ORPHAN_SWEEP"], "w"))
+        self.env.update(MC_ORPHAN_SWEEP_HOURS="0", MC_BIN="/bin/false")
+        r = self.run_heal()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("live claims failed", open(self.env["MC_ORPHAN_LOG"]).read())
+        self.assertFalse(os.path.exists(os.path.join(self.d, "pr-sweep.md")))
+        bad = os.path.join(self.d, "coord.json")  # mc reads a damaged claims file as "no claims"
+        open(bad, "w").write("{")
+        self.env.update(MC_BIN=os.path.join(KIT, "mc"), MC_COORD=bad)
+        self.run_heal()
+        self.assertEqual(open(self.env["MC_ORPHAN_LOG"]).read().count("live claims failed"), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "pr-sweep.md")))
+
     def test_sweep_source_error_keeps_digest(self):
         self.env["MC_ORPHAN_SWEEP"] = os.path.join(self.d, "missing.json")
         self.env["MC_ORPHAN_SWEEP_HOURS"] = "0"
         r = self.run_heal()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("open PR list failed", open(self.env["MC_ORPHAN_LOG"]).read())
+        self.assertIn("open PR list or live claims failed", open(self.env["MC_ORPHAN_LOG"]).read())
         self.assertNotIn("pr-sweep-unowned", self.ids())
 
     def test_lookup_budget_defers_and_saves(self):
@@ -556,6 +603,93 @@ class GithubSearchArchived(unittest.TestCase):
         self.assertIn("--archived=false", seen_cmds[0])
 
 
+class ClaimOwners(unittest.TestCase):
+    """Card orphan-sweep-skip-live-claims."""
+    OS = {"repo": "ExampleOrgAltAI/example-org-os", "num": "255", "head": "ws/x"}
+    BOT = {"repo": "gitlab:owner/omp-discord-bot", "num": "400", "head": "ws/Hours"}
+    KEY = "ExampleOrgAltAI/example-org-os#255"
+
+    def owners(self, prs, *claims, folders=None):
+        return O.claim_owners(prs, [{"resource": r, "card": c} for r, c in claims], folders or {})
+
+    def test_repo_names(self):
+        for res in ("pr:exampleorgaltai/example-org-os#255", "pr:example-org-os#255", "branch:example-org-os:ws/x"):
+            self.assertEqual(self.owners([self.OS], (res, "c")), ({self.KEY}, {self.KEY: "c"}), res)
+        self.assertEqual(self.owners([self.OS], ("pr:os#255", "c")), (set(), {}))
+        self.assertEqual(self.owners([self.OS], ("pr:os#255", "c"), folders={"exampleorgaltai/example-org-os": {"os"}})[1], {self.KEY: "c"})
+        for res in ("pr:gitlab:owner/omp-discord-bot#400", "pr:omp-discord-bot#400", "branch:omp-discord-bot:ws/hours",
+                    "branch:gitlab:owner/omp-discord-bot:ws/hours"):
+            self.assertEqual(list(self.owners([self.BOT], (res, "c"))[1].values()), ["c"], res)
+
+    def test_no_match(self):
+        for res in ("pr:example-org-os#25", "pr:docs#255", "branch:docs:ws/x", "branch:example-org-os:ws/x2"):
+            self.assertEqual(self.owners([self.OS], (res, "c")), (set(), {}), res)
+        self.assertEqual(self.owners([{**self.OS, "head": "main"}], ("branch:example-org-os:main", "c")), (set(), {}))
+        self.assertEqual(self.owners([{**self.OS, "head": "master"}], ("branch:example-org-os:master", "c")), (set(), {}))
+
+    def test_name_of_two_repos_owns_none(self):
+        a, b, z = ({"repo": r, "num": n, "head": "ws/h"} for r, n in (("a/tool", "5"), ("b/tool", "5"), ("a/z", "7")))
+        self.assertEqual(self.owners([a, b], ("pr:tool#5", "c")), (set(), {}))
+        self.assertEqual(self.owners([a, b], ("branch:tool:ws/h", "c")), (set(), {}))
+        self.assertEqual(self.owners([a, b], ("pr:b/tool#5", "c")), ({"b/tool#5"}, {"b/tool#5": "c"}))
+        # the unclear claim still counts as a second PR of the card, and as a second card of the PR: no link
+        self.assertEqual(self.owners([a, b, z], ("pr:tool#5", "c"), ("pr:z#7", "c")), ({"a/z#7"}, {}))
+        self.assertEqual(self.owners([a, b], ("pr:tool#5", "c"), ("pr:a/tool#5", "d")), ({"a/tool#5"}, {}))
+
+    def test_link_only_when_clear(self):
+        two = [self.OS, {**self.OS, "num": "256", "head": "ws/y"}]
+        k2 = "ExampleOrgAltAI/example-org-os#256"
+        self.assertEqual(self.owners(two, ("pr:example-org-os#255", "c"), ("branch:example-org-os:ws/y", "c")), ({self.KEY, k2}, {}))
+        self.assertEqual(self.owners(two, ("pr:example-org-os#255", "c"), ("branch:example-org-os:ws/x", "d")), ({self.KEY}, {}))
+        self.assertEqual(self.owners(two, ("pr:example-org-os#255", "c"), ("branch:example-org-os:ws/x", "c")), ({self.KEY}, {self.KEY: "c"}))
+        named = [self.OS, {**self.OS, "num": "256", "head": "ws/y", "body": "Card: c-1"}]  # its own PR gets the link
+        self.assertEqual(self.owners(named, ("pr:example-org-os#255", "c-1")), ({self.KEY}, {}))
+
+    def test_github_heads(self):
+        calls = []
+
+        def heads(repo, timeout):
+            calls.append((repo, timeout <= 20))
+            return {"1": "ws/a", "2": "ws/b"}
+        prs = [{"repo": "o/r", "num": "1", "head": None}, {"repo": "o/r", "num": "2", "head": None}, {"repo": "o/z", "num": "1", "head": None}]
+        with mock.patch.object(O, "_github_heads", heads):
+            self.assertEqual(self.owners(prs, ("branch:r:ws/b", "c"))[0], {"o/r#2"})
+            self.assertEqual(self.owners(prs, ("pr:z#1", "c"))[0], {"o/z#1"})
+            self.assertEqual(calls, [("o/r", True)])  # one call, only for the repo that a branch claim names
+            with self.assertRaises(RuntimeError):
+                O.claim_owners(prs, [{"resource": "branch:r:ws/b", "card": "c"}], {}, budget=0)
+
+    def test_github_heads_read(self):
+        def run(rc, rows):
+            return mock.patch.object(O.subprocess, "run", return_value=subprocess.CompletedProcess([], rc, json.dumps(rows), "HTTP 502"))
+        with run(0, [{"number": 7, "headRefName": "ws/q"}]) as m:
+            self.assertEqual(O._github_heads("o/r"), {"7": "ws/q"})
+            self.assertIn("owner", m.call_args[0][0])
+        for rc, rows in ((1, []), (0, [{"number": 1, "headRefName": "x"}] * 200)):
+            with run(rc, rows), self.assertRaises(RuntimeError):
+                O._github_heads("o/r")
+
+    def test_live_claims_errors(self):
+        none = "/nonexistent/coord.json"
+        rows = [{"resource": r, "card": c} for r, c in (("pr:a#1", "x"), ("file:a:b", "x"), ("branch:a:b", O.SWEEP_CARD))]
+        with mock.patch.object(O.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(rows), "")):
+            self.assertEqual(O.live_claims("mc", none), rows[:1])
+        with mock.patch.object(O.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "no json", "")):
+            self.assertRaises(RuntimeError, O.live_claims, "mc", none)
+        with mock.patch.object(O.subprocess, "run", side_effect=subprocess.TimeoutExpired("mc", 20)):
+            self.assertRaises(RuntimeError, O.live_claims, "mc", none)
+
+    def test_checkout_names(self):
+        home = tempfile.mkdtemp(prefix="orphan-co-")
+        for folder, url in (("example-org/os", "https://github.com/ExampleOrgAI/example-org-os.git"),
+                            ("tools/bot", "gitlab-rig:owner/omp-discord-bot.git"), ("tools/copy", "/tmp/omp-discord-bot")):
+            d = os.path.join(home, "Github", folder)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            subprocess.run(["git", "-C", d, "remote", "add", "origin", url], check=True)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            self.assertEqual(O.checkout_names(), {"exampleorgaltai/example-org-os": {"os"}, "gitlab:owner/omp-discord-bot": {"bot"}})
+
+
 class CardLine(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(O.card_from_body("text\n\nCard: safo-pr-card-sweep\n"), "safo-pr-card-sweep")
@@ -563,6 +697,22 @@ class CardLine(unittest.TestCase):
         self.assertEqual(O.card_from_body("> Card: x-y."), "x-y")
         self.assertIsNone(O.card_from_body("The Card: field is described here and more words"))
         self.assertIsNone(O.card_from_body(None))
+        self.assertEqual(O.card_from_body("Card: x-y (the second part)"), "x-y")
+        self.assertEqual(O.card_from_body("**Card:** `x-y` (see x-z).\nmore"), "x-y")
+        self.assertEqual(O.card_from_body("Risk: low.\n\nCard boat-hours.\n"), "boat-hours")
+        self.assertEqual(O.card_from_body("Card x-y.\r\nmore"), "x-y")
+        self.assertEqual(O.card_from_body("Card: x-y-z. Owner approval: https://x"), "x-y-z")
+        self.assertEqual(O.card_from_body("- **Card:** `x-y`, [owner message](https://x)"), "x-y")
+        self.assertEqual(O.card_from_body("Card: follow-up of the menu work", "fix (card x-y)"), "x-y")
+        self.assertIsNone(O.card_from_body("Card: game-v1.2 (part two)"))  # never the shorter id game-v1
+        self.assertIsNone(O.card_from_body("Card: see the text below\n"))
+        self.assertIsNone(O.card_from_body("Card details\n"))  # a heading, no id
+        self.assertIsNone(O.card_from_body('The card "Property" shows the price (card on the left)'))
+        self.assertEqual(O.card_from_body("", "fix: one menu (card x-y)"), "x-y")
+        self.assertIsNone(O.card_from_body("Fixes it like (card `x-y`)."))  # a mention of other work
+        self.assertIsNone(O.card_from_body("", "like (card a-b) and (card c-d)"))  # two ids: which one owns it is not known
+        self.assertEqual(O.card_from_body("Card high-level.\n\nCard: x-y"), "x-y")
+        self.assertEqual(O.card_from_body("Card: x-y\nLike (card a-b).", "fix (card c-d)"), "x-y")
         self.assertTrue(O.DEPS_TITLE.match("chore(deps): bump x")); self.assertFalse(O.DEPS_TITLE.match("chore: swap tsrs"))
 
 
@@ -1833,8 +1983,8 @@ class HarnessGateTests(unittest.TestCase):
             json.dump({"sets": list(sets), "closed": kw.get("closed", [])}, f)
 
     def menu(self, card, text="May the gate accept it?", **kw):
-        return {"setId": "my77lnc4c", "channelId": "1450000001728053248", "status": "open", "card": card, "answers": {},
-                "messageIds": {"0": "1450000001732247552"}, "questions": [{"id": "q", "question": text, "options": ["Accept", "Close it"]}], **kw}
+        return {"setId": "my77lnc4c", "channelId": "1450000001732247552", "status": "open", "card": card, "answers": {},
+                "messageIds": {"0": "1450000001736441856"}, "questions": [{"id": "q", "question": text, "options": ["Accept", "Close it"]}], **kw}
 
     def run_with_fakes(self, fn):
         """(result, posted bodies, mc calls) of fn() with a fake bot and a fake mc."""
@@ -2005,7 +2155,7 @@ class HarnessGateTests(unittest.TestCase):
         cid = O.card_id(self.BOT, "375")
         self.menus(self.menu(cid))
         url, posts, calls = self.ask(self.BOT, "375", self.ORDINARY)
-        self.assertEqual(url, f"https://discord.com/channels/{self.GUILD}/1450000001728053248/1450000001732247552")
+        self.assertEqual(url, f"https://discord.com/channels/{self.GUILD}/1450000001732247552/1450000001736441856")
         self.assertEqual(posts, [])
         self.assertEqual(calls[0], ["q", cid, url])
         self.assertEqual(calls[1][:3], ["set", cid, "waiting"])

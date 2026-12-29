@@ -111,7 +111,7 @@ export function pickedUpdate(content: string, picked: string): { content: string
   const joined = `${base}\n\n${picked}`;
   if (joined.length <= 2000) return { content: joined };
   const chunks = splitMessage(picked, 2000);
-  const belowNote = picked.includes("✏️") ? `${base}\n\n✅ ✏️ Answered below` : "";
+  const belowNote = /✏️|answered by (?:voice|text)/u.test(picked) ? `${base}\n\n✅ ✏️ Answered below` : "";
   const nextContent = belowNote && belowNote.length <= 2000 ? belowNote : base;
   return { content: nextContent, extra: chunks[0], extras: chunks };
 }

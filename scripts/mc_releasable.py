@@ -399,7 +399,8 @@ def classify_card(
         "rule": str(primary.get("rule") or "non-required"),
         "reason": str((primary.get("rule") in HOST_RULES and host_reason(gs)) or primary.get("reason") or why_str or primary.get("rule") or "held by automatic hold"),
         "matched": str(primary.get("matched") or ""),
-        "vainYes": mc_gates.last_host_yes_ms(cid, (HOST_NEED, HOST_NEED_MAC)) if only_rig else 0,
+        "vainYes": mc_gates.last_host_yes_ms(cid, (HOST_NEED, HOST_NEED_MAC)) if only_rig
+        else mc_gates.last_host_yes_ms(cid, (PLAIN_WALL[primary["rule"]],), vias=("other",)) if primary.get("rule") in PLAIN_WALL else 0,
         "gates": gs,
     }
 
@@ -789,9 +790,15 @@ HOST_NEED = "It needs access on the rig that a normal job does not have, so it n
 HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes."
 _MAC_REASON = re.compile(r"(?i)^needs ssh to the Mac")
 _JARGON = re.compile(r"(?i)sandbox|isolat|bwrap|autogrind|(?:fm|mc)-spawn|broker|FIRSTMATE|(?-i:\bChief\b)")
+_JARGON_WORD = re.compile(r"[^\s(),;]*(?:" + _JARGON.pattern.replace("(?i)", "") + r")[^\s(),;]*", re.I)
+STEP_CAP = 640  # `mc receipt` stores 600 characters, so the owner reads the whole step in almost every menu
 _NEEDS_HOST = re.compile("|".join(f"(?:{r.pattern.replace('(?i)', '')})" for r in (
     mc_gates.HOST_RUN_WORDS_RE, mc_gates.ISOLATE_OFF_NOTE, mc_gates.AGENT_STEP_JOB_SANDBOX)), re.I)
 _NO_SUBJECT = re.compile(r"(?i)^(?:it|this|that|they|these|the (?:job|card|step|rest))\b")
+# The fixed words of a rig access need. Only these leave the step text: a path, "as root" or another profile says what the step does.
+_FIXED_NEED = re.compile(r"(?i)\b(?:it|this|that|this (?:job|card|step))\s+(?=(?:needs?|requires?)\b[^.;]{0,12}\b(?:un|non))"
+                         r"|\b(?:needs?|requires?)\s+(?:an?\s+)?(?:unsandboxed|unisolated|non[-\s]?isolated|non[-\s]?sandboxed)\b(?:\s+(?:host\s+|rig\s+)?(?:run|session)\b)?"
+                         r"|\b(?:FIRSTMATE|Chief)\s*:|\b(?:fm|mc)-spawn\s+--isolate(?:=|\s+)off(?![\w-])|\boutside\s+(?:of\s+)?(?:the|this)\s+(?:job\s+)?sandbox\b(?!-)")
 _LEFT = re.compile(r"(?i)^(?:left|remaining|still open|open|to do|next)\s*:\s*")
 _HOST_LINE = re.compile(r"(?im)^Host:[ \t]*rig[ \t]*\((.+)\)[ \t]*$")
 
@@ -816,41 +823,80 @@ def _blocked_receipt(card: dict[str, Any]) -> tuple[str, int]:
             rec = mc_gates.active_blocked_receipt(card, json.load(f))
     except (OSError, ValueError):
         return "", 0
-    return str((rec or {}).get("summary") or ""), int((mc_gates.receipt_ts_s(rec) or 0) * 1000)
+    text, version = str((rec or {}).get("summary") or ""), str((rec or {}).get("summaryVersion") or "")
+    if version:  # `mc receipt` cut it: the end is not known here, but another end has another version
+        text += f"… The report is longer than its stored text, version {version}."
+    return text, int((mc_gates.receipt_ts_s(rec) or 0) * 1000)
 
 
-def host_step(card: dict[str, Any], matched: str = "", task_text: str | None = None) -> tuple[str, str]:
-    """(step, what it uses) of a host hold in the card's own words; "" for a part that the card does not say plainly.
-    Step: the sentence of the blocked receipt that needs the rig, or the one before it ("Left: <step>. It needs ..."),
-    else the sentence that holds the matched words. Uses: the task's `Host: rig (<what>)` line."""
-    task = _task_text(card) if task_text is None else task_text
+def _step_rest(text: str) -> str:
+    """The words of `text` that are not the fixed words of a rig access need ("It needs an unsandboxed host run: Chief: mc-spawn
+    --isolate off"), "" when nothing else is left."""
+    rest = re.sub(r"\(\s*\)", " ", _FIXED_NEED.sub(" ", text))
+    rest = re.sub(r"\s+([.,;:)]+)(?=\s|$)", r"\1", re.sub(r"\s+", " ", rest)).strip()  # "rm ./old" keeps its space and its dot
+    rest = re.sub(r"^(?:[.;:,–—-]+(?=\s|$)\s*)+|[ .;:,–—-]+$", "", rest)
+    return rest if re.search(r"\w", rest) else ""
+
+
+def _whole_step(step: str, rest: str, cid: str = "") -> str:
+    """The step for the menu, with everything else that its report says about it: an owner yes on one step must not cover another
+    step that starts with the same words. Text that is cut, or that loses its tool words, gets a hash of the whole text."""
+    if not step or _JARGON.search(step):
+        return ""
+    whole = f"{step} ({rest})" if rest else step
+    if _JARGON.search(rest):  # the tool words go, the rest stays readable, and the version still tells two texts apart
+        version = hashlib.sha256(re.sub(r"\s+", " ", whole).encode()).hexdigest()[:8]
+        whole = f"{step} ({re.sub(r'(?:…[ ,.;:]*)+', '… ', _JARGON_WORD.sub('…', rest)).strip()}) (tool words left out, version {version})"
+    return _visible(mc_decisions.whole_note(whole, cid, STEP_CAP, version=True))
+
+
+def _host_texts(card: dict[str, Any], matched: str, task: str) -> tuple[str, str, str]:
+    """(step, first words of the step, what it uses) of a host hold in the card's own words; "" for a part that the card does not say plainly.
+    Step: the sentence of the blocked receipt that needs the rig, or the one before it ("Left: <step>. It needs ..."), with
+    everything else that the receipt says, else the sentence that holds the matched words. Uses: the task's `Host: rig (<what>)` line."""
     note = re.sub(r"\[[^\]\n]*\]", " ", str(card.get("n") or ""))
-    in_note = re.sub(r"^[^:\n]{0,80}:\s*", "", note.rpartition("🧾 Receipt blocked")[2])
+    in_note = re.sub(r"^\s*(?:\([^()\n]*\))?[^:\n]{0,80}?:\s*", "", note.rpartition("🧾 Receipt blocked")[2])  # " (wB:p404): <text>"
     receipt = _blocked_receipt(card)[0] or in_note  # the note is cut, and his answer replaces it
     cut = lambda t: [x.strip() for x in re.split(r"(?<=[.!?;])\s+|\n", t) if x.strip()]
-    step, parts = "", cut(receipt)
+    step, rest, parts = "", "", cut(receipt)
     for i, x in enumerate(parts):
         m = _NEEDS_HOST.search(x)
         if m:
             head = x[:m.start()].strip()
-            step = head if len(head.split()) >= 3 and not _NO_SUBJECT.match(head) else parts[i - 1] if i and _LEFT.match(parts[i - 1]) else ""
+            first = next((j for j in range(i + 1) if _LEFT.match(parts[j])), 0)
+            if len(head.split()) >= 3 and not _NO_SUBJECT.match(head):
+                step, more = head, [*parts[first:i], x[m.start():], *parts[i + 1:]]
+            elif i and _LEFT.match(parts[i - 1]):
+                step, more = parts[i - 1], [*parts[first:i - 1], *parts[i:]]
+            else:
+                break
+            rest = _step_rest(" ".join(_LEFT.sub("", y) for y in more))
+            # Finished work, but "The script b.sh deletes the logs. Left: run it": no rule finds every such link, so it always counts.
+            before = _step_rest(" ".join(parts[:first]))
+            rest = "; ".join(x for x in (rest, f"before that: {before}" if before else "") if x)
             break
     hit = re.search(r"«([^»]+)»", str(matched or ""))
     if not step and hit:
         step = next((x for t in (note, str(card.get("t") or ""), task) for x in cut(t) if hit.group(1) in x), "")
+        rest = _step_rest(_blocked_receipt(card)[0])  # the title and the task stay the same when a newer receipt asks for more
     step = _LEFT.sub("", re.sub(r"^(?:[-*#>\s]+|\d+[.)]\s+)+", "", step)).rstrip(" .;:,")
     m = _HOST_LINE.search("\n".join(task.splitlines()[:20]))
     uses = re.sub(r"(?i)^rig (?:files?|need)\s*:\s*", "", m.group(1).strip()) if m else ""
-    plain = lambda t: "" if _JARGON.search(t) else _visible(mc_decisions.whole_note(t, "", 240))
-    return plain(step), plain(uses)
+    return _whole_step(step, rest, str(card.get("id") or "")), _whole_step(step, ""), "" if _JARGON.search(uses) else _visible(mc_decisions.whole_note(uses, "", 240))
+
+
+def host_step(card: dict[str, Any], matched: str = "", task_text: str | None = None) -> tuple[str, str]:
+    """(whole step, what it uses) of a host hold: _host_texts."""
+    step, _, uses = _host_texts(card, matched, _task_text(card) if task_text is None else task_text)
+    return step, uses
 
 
 def host_words(card: dict[str, Any], reason: str = "", matched: str = "", task_text: str | None = None) -> tuple[str, str]:
     """host_step, with every rig path and kind of access that the step needs named in the second text: his yes covers only
     what the menu names (mc_gates.host_run_approval)."""
     task = _task_text(card) if task_text is None else task_text
-    step, uses = host_step(card, matched, task)
-    needs, said = _host_needs(card, str(reason or ""), matched, task), f"{step}\n{uses}"
+    step, first, uses = _host_texts(card, matched, task)
+    needs, said = _host_needs(card, str(reason or ""), matched, task), f"{first}\n{uses}"
     more = [p for p in mc_gates.rig_paths(needs) if p not in mc_gates.rig_paths(said)]
     if mc_gates.HOST_ROOT_SYSTEM_RE.search(needs) and not mc_gates.HOST_ROOT_SYSTEM_RE.search(said):
         more.append("it needs root access")
@@ -895,8 +941,8 @@ def _host_key(card: dict[str, Any], rule: str, reason: str) -> str:
     """Which block a rig access menu asks about: a newer blocked receipt, a start outside the sandbox since, a yes that did not
     cover the need (`vainYes` of classify_card: else the bot gives that answer back and no menu goes out), or another host reason
     is another question. A yes cannot end a card's other holds, so there it makes no new question. The words of the menu are no part of it: his answer changes the note they come from."""
-    if rule not in HOST_RULES:
-        return ""
+    if rule not in HOST_RULES:  # a typed yes with more words releases nothing: the next menu is another question
+        return f"typed|{card['vainYes']}" if card.get("vainYes") else ""
     own = _OWN_STEP.match(str(reason or ""))
     cid = str(card.get("id") or "")
     return f"{_blocked_receipt(card)[1]}|{mc_gates.last_host_run_ms(cid)}|{card.get('vainYes') or 0}|{own.group(1) if own else ''}"

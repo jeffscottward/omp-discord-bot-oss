@@ -106,6 +106,39 @@ export function plainPick(text: string, options: string[]): number {
   return hits.length === 1 ? hits[0]! : -1;
 }
 
+const YES = "(?:yes|yep|yeah|yup|ok|okay|sure|please|thanks|now|with|and|um|uh|sounds good)";
+const NUMBERS = ["one|first|1st|1", "two|second|2nd|2", "three|third|3rd|3", "four|fourth|4th|4", "five|fifth|5th|5"];
+
+/**
+ * Card owner-answer-condition-dropped: what the owner's typed or spoken `text` says besides the pick of option `option`: the
+ * whole text ("the first, but not today"), or "" for a plain pick ("2", "the first one", "yes, <label>"). The stored answer
+ * keeps these words, so a condition is never read as a plain go-ahead. Only the closed forms below are plain: "do it first",
+ * "yes, 1/1" and "yes 1%" are not.
+ */
+export function extraWords(text: string, options: string[], option: number): string {
+  const t = text.trim();
+  const label = options[option]?.trim() ?? "";
+  if (t.toLowerCase() === label.toLowerCase()) return "";
+  const said = t.replace(/[👍✅👌🙏]\p{Emoji_Modifier}?/gu, " ");
+  // A question, "...", a sign like ❌, or a number with a unit, a date or an amount.
+  if (/[^\p{L}\p{N}\s.,;!'"’()*_:#&-]|\.\.|\d\s*[:.,-]\s*\d/u.test(said)) return t;
+  const words = (s: string) => (s.replace(/\(recommended\)/gi, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+  // The whole label, or a part of it: "Release" or "start it" for "Release: start it".
+  const names = [label, ...label.split(/[:(]/)].map(words).filter(Boolean);
+  const rest = names.reduce((s, name) => s.replace(` ${name} `, " "), ` ${words(said)} `).trim();
+  if (rest.split(" ").length > 12) return t; // no plain pick is this long
+  // "Stop it" for "Stop the bot and restart it", or "start it" for "Not now", is not the option.
+  const refuses = /^(?:no|not|nope|never|don|dont|stop|cancel|keep|later|wait|hold|skip|deny|reject|drop)\b/.test(words(label));
+  const first = /^[a-z]+/.exec(words(label))?.[0];
+  const verbs = refuses ? "take|pick|choose|use" : ["go ahead", "go", "do", "take", "pick", "choose", "use", "start", "run", "release", "approve", "approved", ...(first ? [first] : [])].filter((v, i, all) => all.indexOf(v) === i).join("|");
+  const act = `(?:i )?(?:${verbs})(?: with| and| for)?`;
+  const n = NUMBERS[option] ?? String(option + 1);
+  // "Approve one" for "Approve all" and "start first" name no option: a bare number stands alone or behind a word that chooses.
+  const named = `the (?:${n})(?: (?:one|option|choice))?|(?:the )?(?:option|number|choice) (?:${n})|(?:${n}) (?:one|option|choice)|it|that|this|(?:the|this) (?:job|card|pr)`;
+  const bare = `(?:(?:i )?(?:take|pick|choose|use|go with) )?(?:${n})`;
+  return new RegExp(`^(?:${YES}(?: |$))*(?:(?:${act}(?: |$))*(?:(?:${named})(?: |$))?|${bare}(?: |$))(?:${YES}(?: |$))*$`).test(rest) ? "" : t;
+}
+
 /** How long a closed (not answered) menu still gives a typed pick its context. */
 export const CLOSED_MENU_WINDOW_MS = 6 * 3_600_000;
 

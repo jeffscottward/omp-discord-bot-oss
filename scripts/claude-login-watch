@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import mc_boat  # noqa: E402
+import mc_decisions  # noqa: E402
 
 HOME = os.path.expanduser("~")
 STATE_DIR = os.environ.get("CLAUDE_LOGIN_WATCH_STATE") or os.path.join(HOME, ".local", "state", "claude-login-watch")
@@ -308,7 +309,7 @@ def _tick(st, now, force, save):
             continue
         if e.get("setId") or e.get("postedAt"):
             state, picked = closed_menu(asks, d, e)
-            if picked == [START]:
+            if picked[:1] == [START] and not any(mc_decisions.adds_condition(re.sub(r"(?i)\b(?:today|back)\b", " ", p)) for p in picked[1:]):  # his words beside it: "I am at my desk"
                 if any(x.get("running") for x in logins.values()):
                     continue  # OMP's sign-in uses one fixed local port: one at a time; the answer stays
                 if os.path.exists(result_file(key)):

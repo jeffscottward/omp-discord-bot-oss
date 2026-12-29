@@ -121,12 +121,12 @@ def _iter_ask_sets(val):
 
 
 def _fmt_answer_val(val):
-    if isinstance(val, list):
-        parts = [str(x).strip() for x in val if str(x or "").strip()]
-        return "; ".join(parts)[:160]
+    """The whole answer in one line. Never cut: a condition or a no can stand at its end, and a "…" at a cut makes
+    mc_gates.answer_is_no read a go-ahead as a no (card owner-answer-condition-dropped)."""
     if isinstance(val, str):
-        return val.strip()[:160]
-    return ""
+        val = [val]
+    parts = [re.sub(r"\s+", " ", str(x or "")).strip() for x in val] if isinstance(val, list) else []
+    return "; ".join(p for p in parts if p)
 
 
 def answered_ask(url, bot_dir=None):

@@ -66,10 +66,10 @@ class HostApproval(unittest.TestCase):
         with open(os.path.join(self.tmp.name, "tasks", f"{CID}-task.md"), "w", encoding="utf-8") as f:
             f.write(text)
 
-    def receipt(self, summary=RECEIPT, ms=NOW - 100_000):
+    def receipt(self, summary=RECEIPT, ms=NOW - 100_000, version=""):
         os.makedirs(os.path.join(self.tmp.name, "receipts"), exist_ok=True)
         with open(os.path.join(self.tmp.name, "receipts", f"{CID}.json"), "w", encoding="utf-8") as f:
-            json.dump({"card": CID, "result": "blocked", "summary": summary, "tsMs": ms}, f)
+            json.dump({"card": CID, "result": "blocked", "summary": summary, "tsMs": ms, **({"summaryVersion": version} if version else {})}, f)
 
     def yes_on_our_menu(self, card, gates=(HOLD,), at=NOW - 50_000):
         """The owner presses the first button of the menu that goes out for `card` now."""
@@ -233,7 +233,7 @@ class HostApproval(unittest.TestCase):
         card = {**CARD, "n": f"🧾 Receipt blocked (w): {text}"}
         self.assertEqual(self.due(card, gates=(gate,))[0], [])
         self.asks()
-        self.assertEqual(rel.host_words(card, gate["reason"], gate["matched"]), ("the live check of the lead", "~/.config/gws-exampleorg"))
+        self.assertEqual(rel.host_words(card, gate["reason"], gate["matched"]), ("the live check of the lead (for the mail tool, which reads ~/.config/gws-exampleorg)", "~/.config/gws-exampleorg"))
 
     QUEUED = "📥 Queued by mc-spawn: stack example-org is at its cap of 4 live jobs; position 6. mc-tick starts it when a slot frees (queue /home/user/.local/state/mc-spawn/queued.jsonl)."
 
@@ -274,7 +274,7 @@ class HostApproval(unittest.TestCase):
                 q = ask["questions"][0]
                 said = q["question"] + " ".join(o["description"] for o in q["options"] if isinstance(o, dict))
                 self.assertNotRegex(said, r"(?i)\b(?:change|edit|write)\w*|sandbox|isolate|mc-spawn")
-                self.assertIn("The step: the signed-in live check of the COVERAGE TEST lead.", q["question"])
+                self.assertIn("The step: the signed-in live check of the COVERAGE TEST lead (with tasks/gr-lead-to-deal-livecheck.md; before that: PR #204 is merged and live", q["question"])
                 self.assertIn("What it uses on the rig: the mailbox tool needs ~/.config/gws-exampleorg"
                               + ".", q["question"])
                 self.assertNotIn("change", rel._display_reason(gate["reason"]))
@@ -446,6 +446,94 @@ class HostApproval(unittest.TestCase):
                 self.assertEqual(self.due(card)[0], [])
                 self.receipt(text.replace(*new), NOW - 10)
                 self.assertEqual(len(self.due(card)[0]), 1)
+
+    def test_two_steps_with_the_same_first_words_need_two_approvals(self):
+        """Card host-yes-covers-cut-step: the menu text cut the step, so his yes on one step also covered another one."""
+        self.task("# Task\n\nHost: rig\n")
+        card = {**CARD, "src": "", "n": "[waits for host run outside sandbox]"}
+        long = "Restart the follower service on omarchy-rig " + "and check the next log line of each unit " * 18
+        for one, two in (
+            ("Restart the follower service with mc-spawn --isolate off and keep the data.", ("keep the data", "delete the old database")),
+            ("Restart the follower service outside the job sandbox and keep the data.", ("keep the data", "delete the old database")),
+            ("Restart the follower service outside the job sandbox; then read the log.", ("read the log", "delete the old database")),
+            ("Restart the follower service outside the job sandbox. Then read the log.", ("read the log", "delete the old database")),
+            ("Left: read the log; restart the follower service outside the job sandbox.", ("read the log", "delete the old database")),
+            ("Read the log; restart the follower service outside the job sandbox.", ("Read the log", "Delete the old database")),
+            ("Read the log. Then restart the follower service outside the job sandbox.", ("Read the log", "Delete the old database")),
+            ("The script a.sh reads the log. Left: run it outside the job sandbox now.", ("a.sh reads the log", "b.sh deletes the database")),
+            ("The script a.sh reads the log. Left: run it now. It needs an unsandboxed host run.", ("a.sh reads the log", "b.sh deletes the database")),
+            ("The script a.sh reads the log. Left: restart the follower service outside the job sandbox; then run it.", ("a.sh reads the log", "b.sh deletes the database")),
+            ("The script a.sh reads the log. Left: the live check. It needs an unsandboxed host run of that script.", ("a.sh reads the log", "b.sh deletes the database")),
+            ("The migration adds a table. Left: apply the new migration outside the job sandbox.", ("adds a table", "drops the users table")),
+            *((f"{x} adds a table. Left: {y} outside the job sandbox.", ("adds a table", "drops the users table")) for x, y in (
+                ("The migration", "apply the database migration"), ("The script", "run the cleanup script"), ("The file cleanup.sh", "please start cleanup.sh"),
+                ("The script `a.sh`", "run the `a.sh` script"), ("PR #12", "deploy the PR on omarchy-rig"), ("Migration 42", "apply migration 42"), ("The scripts", "run both"), ("The tests", "run the tests now"),
+                ("I wrote cleanup.sh, it", "start cleanup now"))),
+            ("To do: read the log. Left: the live check. It needs an unsandboxed host run.", ("read the log", "delete the old database")),
+            ("Left: the live check. It needs an unsandboxed host run that reads the log.", ("reads the log", "deletes the old database")),
+            ("Left: the live check. It reads the log and needs an unsandboxed host run.", ("reads the log", "deletes the old database")),
+            ("Left: the live check. It needs an unsandboxed host run: the sandbox hides the log.", ("hides the log", "keeps the old database")),
+            ("Left: the live check. It needs an unsandboxed host run: mc-spawn --isolate off with tasks/a.md", ("a.md", "b.md")),
+            (long + "to read it, which needs an unsandboxed host run.", ("to read it", "to delete it")),
+            ("Run the clean-up outside the job sandbox: ./wipe.sh", ("./wipe.sh", "/wipe.sh")),
+            ("Run the clean-up outside the job sandbox, then delete data .bak now.", ("data .bak", "data.bak")),
+            (long + ". It needs an unsandboxed host run.", ("Restart", "Left: restart")),
+        ):
+            with self.subTest(one[:90]):
+                self.receipt(one)
+                self.yes_on_our_menu(card)
+                self.assertEqual(self.due(card)[0], [])  # the block that the menu was about
+                self.receipt(one, NOW - 10)  # the same step again
+                self.assertEqual(len(self.due(card)[0]), 0 if rel.host_step(card)[0] else 1)
+                self.receipt(one.replace(*two), NOW - 10)
+                self.assertNotEqual(one, one.replace(*two))
+                self.assertEqual(len(self.due(card)[0]), 1)
+
+    def test_a_step_that_differs_only_behind_the_cut_of_the_receipt(self):
+        """`mc receipt` stores 600 characters and, when it cut, a version of the whole summary."""
+        self.task("# Task\n\nHost: rig\n")
+        card = {**CARD, "src": "", "n": "[waits for host run outside sandbox]"}
+        text = ("Restart the follower service outside the job sandbox. " + "Then check the next log line of each unit. " * 20)[:600]
+        for v, menus in (("aaaaaaaa", 0), ("bbbbbbbb", 1)):
+            self.receipt(text, version="aaaaaaaa")
+            self.assertIn("version", self.yes_on_our_menu(card)["question"])
+            self.receipt(text, NOW - 10, version=v)
+            self.assertEqual(len(self.due(card)[0]), menus)
+
+    def test_a_typed_yes_with_more_words_gets_a_new_menu(self):
+        self.receipt()
+        for rule, gate in (("isolate-off", HOLD), ("svc-release", {"rule": "svc-release", "reason": "service deploy waits for the owner's release (autostart)", "matched": ""})):
+            with self.subTest(rule), mock.patch.object(mc_gates, "service_start_ok", return_value=True):
+                qid = lambda: rel.releasable_ask_payload(*self.due(gates=(gate,))[0][0])[1]["questions"][0]["id"]
+                self.asks()
+                q = rel.releasable_ask_payload(*self.due(gates=(gate,))[0][0])[1]["questions"][0]
+                self.asks(self.menu(messageIds={"0": "88"}, answerVia="other", questions=[{**q, "options": ["Release: start it", "x"]}],
+                                    answers={q["id"]: ["Release: start it", "Other: yes, and look at the log"]}, answeredAt=NOW - 50, ownerAt=NOW - 50, createdAt=NOW - 100))
+                self.assertNotEqual(q["id"], qid())  # with the old id the bot says "already answered", and the card waits for good
+
+    def test_a_step_from_the_task_text_changes_with_the_receipt(self):
+        self.task("Host: rig\n\nAppend the notes to ~/.omp/agent/lessons/x.md\n")
+        gate = {"rule": "host-ro-path", "reason": "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; Chief starts it)",
+                "matched": "«Append the notes to ~/.omp/agent/lessons/x.md»"}
+        card = {**CARD, "s": "planned", "src": "", "n": ""}
+        self.receipt("The notes are ready, the folder is read-only.")
+        self.assertIn("Append the notes to ~/.omp/agent/lessons/x.md (The notes are ready", self.yes_on_our_menu(card, (gate,))["question"])
+        self.receipt("The notes are ready, the folder is read-only.", NOW - 10)
+        self.assertEqual(self.due(card, gates=(gate,))[0], [])
+        self.receipt("The notes are ready. The old lessons must be deleted first.", NOW - 10)
+        self.assertEqual(len(self.due(card, gates=(gate,))[0]), 1)
+
+    def test_the_menu_shows_what_the_step_does_behind_the_cut(self):
+        step = lambda n: rel.host_step({"id": "c", "t": "T", "n": f"🧾 Receipt blocked: {n}"}, "", "")[0]
+        self.assertEqual(step("MR !7 is merged. Left: restart the unit x outside the job sandbox."), "restart the unit x (before that: MR !7 is merged)")
+        self.assertEqual(step("Left: restart the unit x outside the job sandbox."), "restart the unit x")
+        self.assertEqual(step("Restart the unit x outside the job sandbox and delete the old data."), "Restart the unit x (and delete the old data)")
+        self.assertRegex(step("Restart the unit x outside the job sandbox with the broker off and delete the data."),
+                         r"^Restart the unit x \(with the … off and delete the data\) \(tool words left out, version [0-9a-f]{8}\)$")
+        self.assertRegex(step("Restart the unit x " + "and the next one " * 50 + "outside the job sandbox."), r"\(note shortened, version [0-9a-f]{8}; full card: https://\S+=c\)$")
+        self.assertEqual(step("Run the clean-up outside the job sandbox: rm -rf ./old"), "Run the clean-up (rm -rf ./old)")
+        for profile in ("off", "service-deploy"):
+            self.assertEqual("version" in step(f"Restart the unit x outside the job sandbox: mc-spawn --isolate {profile}"), profile != "off")
 
     def test_dashboard_menu_has_the_same_sentence(self):
         with open(os.path.join(HERE, "..", "src", "main", "card-ask.ts"), encoding="utf-8") as f:

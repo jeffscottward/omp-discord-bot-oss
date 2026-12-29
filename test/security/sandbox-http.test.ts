@@ -10,7 +10,7 @@ describe("sandbox listener", () => {
     expect(sandboxRouteAllowed("GET", "/messages")).toBe(true);
     expect(sandboxRouteAllowed("POST", "/hook")).toBe(true);
     expect(sandboxRouteAllowed("GET", "/secret-drop/abcdefghijklmnopqrstuv")).toBe(true);
-    for (const p of ["/incident", "/drain", "/secret-drop", "/asks/close", "/asks/pointers/sweep", "/approvals/recommend-deny"])
+    for (const p of ["/incident", "/drain", "/secret-drop", "/secret-drop/abcdefghijklmnopqrstuv/close", "/secret-pickup/abcdefghijklmnopqrstuv/close", "/asks/close", "/asks/pointers/sweep", "/approvals/recommend-deny"])
       expect(sandboxRouteAllowed("POST", p)).toBe(false);
     expect(sandboxRouteAllowed("GET", "/logs")).toBe(false);
     expect(sandboxRouteAllowed("GET", "/asks/pointers/sweep")).toBe(false);

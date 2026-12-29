@@ -76,7 +76,7 @@ import { postVoiceHeader, voiceHeaderParts } from "./voice/voicehead.ts";
 import { speakable, synthesize } from "./voice/speech.ts";
 import { BRIDGE_ACK, CallSpeaker, CallTurn, callNeedsStart, callPlan, EarlySpeech, type CallVoice } from "./voice/callspeech.ts";
 import { answerLabel, leavesOpen, loopBreakLine, planReask, ReaskBreaker, reaskKey } from "./ask/reask.ts";
-import { closedMenuContext, jevMenuJudge, matchMenuAnswer, menuCandidates, type MenuCandidate } from "./ask/textanswer.ts";
+import { closedMenuContext, jevMenuJudge, extraWords, matchMenuAnswer, menuCandidates, type MenuCandidate } from "./ask/textanswer.ts";
 import { createShadowJudge, formatShadowCardNote, recordShadowCard, resolveAdvisorReaskTarget, runAnswerShadow, ShadowNudgeCap } from "./ask/answershadow.ts";
 import { type AskSet, ASK_PREFIX, AskStore, AUTO_ANSWER_MS, isAutoQuestion, answersText, shortLabel, dropRepeatedQuestions, extractAsk, isOtherOption, lateHeader, menuTotal, recoverLine, TapBatcher, type AskPointer, type AskQuestion, type AskRelay, type AnswerVia, type LateKind } from "./ask/ask.ts";
 import { closeMoves, findMoves, menuUrl, movedLine, ONE_MENU_WINDOW_MS, stillMovable, type MenuMove } from "./ask/onemenu.ts";
@@ -203,6 +203,9 @@ import {
   finishDropMessage as finishDropMessageImpl,
   finishPickupMessage as finishPickupMessageImpl,
   formatPostResult,
+  closeSecret,
+  recallSecretForms,
+  type DropOutcome,
   resolveSecretDropOrigin,
   updatePickupCopiedMessage as updatePickupCopiedMessageImpl,
   type CopiedPickupRef,
@@ -2830,17 +2833,18 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
   }
   const { cand, option } = m;
   const set = open.find((s) => s.setId === cand.setId);
-  const r = asks.answer(AskStore.customId(cand.setId, cand.qi), [String(option)]);
+  const words = extraWords(text, cand.options, option); // a condition is stored with the pick: "Approve", "Other: the first, but not today"
+  const r = asks.answer(AskStore.customId(cand.setId, cand.qi), [String(option)], Date.now(), undefined, words);
   if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(AskStore.customId(cand.setId, cand.qi));
   if (r === "unknown") return false;
   log(`ask ${cand.setId}: question ${cand.qi} answered by ${how} -> option ${option + 1} (${m.confidence.toFixed(2)})`);
   // Card voice-answer-closes-menu: a call turn used as a menu answer starts no run, so no hold music; one short confirmation.
-  if (inCall) void voicechat.confirmInstead(`Got it: ${cand.options[option]!.replace(/^\W+/u, "").slice(0, 80)}. Menu closed.`);
+  if (inCall) void voicechat.confirmInstead(`Got it: ${cand.options[option]!.replace(/^\W+/u, "").slice(0, 80)}${words ? ", with your extra words" : ""}. Menu closed.`);
   const ch = set ? await client.channels.fetch(set.channelId).catch(() => null) : null;
   const menu = cand.messageId && ch && "messages" in ch ? await ch.messages.fetch(cand.messageId).catch(() => null) : null;
-  const said = text.replace(/[*_`]/g, "").slice(0, 200);
+  const said = text.replace(/[*_`]/g, "").trim(); // whole: mc-autoclear reads the words behind "by text:" into the card note
   if (menu) {
-    const matchUpd = pickedUpdate(menu.content, `✅ **${option + 1}** · ${byVoice ? "🎙️ answered by voice" : "⌨️ answered by text"}: *${said}*`);
+    const matchUpd = pickedUpdate(menu.content, `✅ **${option + 1}** · ${byVoice ? "🎙️ answered by voice" : "⌨️ answered by text"}${words ? ":" : " ·"} *${said}*`);
     await menu.edit({ content: matchUpd.content, components: [] }).catch((e: Error) => log(`ask match edit: ${e.message}`));
     await sendPickedExtras(menu, matchUpd);
   }
@@ -2851,7 +2855,7 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
     await target.send({ content: `✅ Recorded as the answer to ${link(cand)} → ${cand.options[option]}. The other questions of that menu are still open.`, ...QUIET }).catch(() => {});
     return true;
   }
-  await sendAnswerTurn(r, menu ?? msg, authorId, `${answersText(r)}\n(Owner's ${byVoice ? "spoken" : "typed"} words: "${text.trim().slice(0, 500)}")`);
+  await sendAnswerTurn(r, menu ?? msg, authorId, `${answersText(r)}\n(Owner's ${byVoice ? "spoken" : "typed"} words: "${text.trim()}")`);
   return true;
 }
 
@@ -8723,7 +8727,7 @@ const secretDrops = new SecretDrops();
 const secretPickups = new SecretPickups();
 // The live owner steps: open ask menus plus every other step row (Approve, secret form, copy page, sign-in, pane question).
 setOwnerStepSource(() => new Set([...openMenuMsgIds(needsMenuSource.asksFile), ...ownerQuestions.steps({ ...stepSources(), hidden: () => true }).map((x) => x.id)]), () => new Map([...answeredAtByMenu(needsMenuSource.asksFile), ...Object.entries(ownerQuestions.resolved())]));
-const clearDropCards = (d: Drop, outcome: "received" | "expired") =>
+const clearDropCards = (d: Pick<Drop, "name" | "messageId">, outcome: DropOutcome) =>
   clearDropCardsImpl(d, outcome, {
     itemsFile: ITEMS_FILE,
     mcBin: MC_BIN,
@@ -8732,10 +8736,15 @@ const clearDropCards = (d: Drop, outcome: "received" | "expired") =>
     onCleared: () => needsYou?.schedule(1_000),
   });
 const SECRET_FORMS_FILE = join(STATE_DIR, "secret-forms.json");
+const SECRET_EXPIRED_FILE = join(STATE_DIR, "secret-expired.json"); // ended forms, so a job can close them by id after a restart
+/** A form ended unused: free the cards that wait on it, then ask whether the owner still wants to give the secret. */
+const askExpiredForm = (d: { name: string; channelId?: string; messageId?: string }, postedFor?: string): Promise<void> => {
+  const card = (readItems(ITEMS_FILE) ?? []).find((it) => d.messageId && it.q?.endsWith(`/${d.messageId}`))?.id ?? postedFor;
+  return clearDropCards(d, "expired").then(() => ownerQuestions.formExpired(d.name, d.channelId ?? AUTH_DROPS_CHANNEL_ID, card)).catch((e: Error) => log(`expired form menu: ${e.message}`));
+};
 client.once(Events.ClientReady, () => {
-  const lost = readSecretForms(SECRET_FORMS_FILE); // forms lost by this restart are asked again (copy pages carry no name)
+  recallSecretForms({ drops: secretDrops, formsFile: SECRET_FORMS_FILE, expiredFile: SECRET_EXPIRED_FILE, ask: (f) => askExpiredForm(f, f.card), log });
   void cleanupLeftoverSecretForms({ secretFormsFile: SECRET_FORMS_FILE, privateChannel, log });
-  for (const f of lost) if (f.name) void ownerQuestions.formExpired(f.name, f.channelId, f.card).catch((e: Error) => log(`expired form menu: ${e.message}`));
 });
 const pickupEditQueue = createPickupEditQueue();
 function enqueuePickupEdit(id: string, fn: () => Promise<void>): void {
@@ -8747,19 +8756,19 @@ const pickupMessageDeps = () => ({
   privateChannel,
   log,
 });
-async function finishDropMessage(d: Drop, outcome: "received" | "expired"): Promise<boolean> {
+async function finishDropMessage(d: Drop, outcome: DropOutcome): Promise<boolean> {
   return finishDropMessageImpl(d, outcome, pickupMessageDeps());
 }
 async function updatePickupCopiedMessage(p: CopiedPickupRef): Promise<void> {
   return updatePickupCopiedMessageImpl(p, pickupMessageDeps());
 }
-async function finishPickupMessage(p: PickupMessageRef, outcome: "cleared" | "expired"): Promise<void> {
+async function finishPickupMessage(p: PickupMessageRef, outcome: "cleared" | "expired" | "closed"): Promise<void> {
   return finishPickupMessageImpl(p, outcome, pickupMessageDeps());
 }
 secretDrops.onExpired = (d) => {
   onOwnerStepChanged();
-  const card = (readItems(ITEMS_FILE) ?? []).find((it) => d.messageId && it.q?.endsWith(`/${d.messageId}`))?.id;
-  void clearDropCards(d, "expired").then(() => d.ownRetry ? undefined : ownerQuestions.formExpired(d.name, d.channelId ?? AUTH_DROPS_CHANNEL_ID, card)).catch((e: Error) => log(`expired form menu: ${e.message}`));
+  if (!d.ownRetry && d.channelId && d.messageId) addSecretForm(SECRET_EXPIRED_FILE, { channelId: d.channelId, messageId: d.messageId, name: d.name, id: d.id }, log);
+  d.asked = d.ownRetry ? clearDropCards(d, "expired") : askExpiredForm(d);
   void finishDropMessage(d, "expired");
 };
 secretPickups.onExpired = (p) => {
@@ -8902,7 +8911,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const m = own(await ch.send({ content: `🔐 **Secret needed: ${d.name}.** Tap the button and paste it there (tailnet only, works once). It is saved on the rig as a 0600 file; do not paste it in Discord.`, components: [row], ...NO_PINGS }));
     secretDrops.setMessage(d.id, m.id);
     if (channelId === AUTH_DROPS_CHANNEL_ID && authPosters.record([m.id], { pane, card, machine })) log(`auth-drops: poster of form ${m.id}: ${pane ?? "-"} ${card ?? "-"}`);
-    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id, ...(d.ownRetry ? {} : { name: d.name }), ...(card ? { card } : {}) }, log);
+    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id, ...(d.ownRetry ? {} : { name: d.name, id: d.id }), ...(card ? { card } : {}) }, log);
     void ownerQuestions.formPosted(d.name);
     for (const old of secretDrops.supersede(d.name, channelId, d.id)) {
       void clearDropCards(old, "expired");
@@ -8946,6 +8955,20 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     return { id: p.id, url, expiresAt: p.expiresAt, message: m.url };
   },
   secretPickupStatus: (id) => secretPickups.status(id),
+  secretClose: (kind, id) => {
+    if (!client.isReady()) throw new Error("the bot is starting; try again in a minute");
+    return closeSecret(kind, id, {
+      drops: secretDrops,
+      pickups: secretPickups,
+      changed: onOwnerStepChanged,
+      stepDone: (messageId) => ownerQuestions.stepDone(messageId),
+      clearCards: (d) => clearDropCards(d, "closed"),
+      formDone: (name) => ownerQuestions.formDone(name),
+      finishDrop: (d) => finishDropMessage(d, "closed"),
+      finishPickup: (p) => enqueuePickupEdit(p.id, () => finishPickupMessage(p, "closed")),
+      log,
+    });
+  },
   // Live run feed (card agenttrail-run-feed): worker tool events from POST /hook. Card agenttrail-file-claims: every
   // written path is also pinned to the card in filewrites.json (mc_coord auto claims, mc-coord collision warning).
   hook: (e) => {

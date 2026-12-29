@@ -11,8 +11,9 @@ A finding gets exactly one planned card `orphan-pr-<repo>-<n>` with a "finish PR
 skipped when another non-done card already names the PR), so mc-autogrind restarts it. No owner ask.
 A receipt promise without a PR ("Not deployed yet", "will deploy") gets one planned "check the step" card per receipt.
   (c) every 6 h (MC_ORPHAN_SWEEP_HOURS): every open PR/MR the owner opened (GitHub search + rig GitLab) that no non-done card
-      names (PR link, note, or a "Card: <id>" line in the PR body) is listed in pr-sweep.md on ONE backlog card
-      pr-sweep-unowned (card safo-pr-card-sweep); a "Card:" line of a live card with no PR link sets that link.
+      names (PR link, note, or the card id in the PR text) and no live job claims (mc claim pr: or branch:) is listed in
+      pr-sweep.md on ONE backlog card pr-sweep-unowned (card safo-pr-card-sweep). A live card with no PR link that the PR
+      text or a claim names gets that link.
 Env (tests): MC_ITEMS, MC_BIN, MC_ORPHAN_LOG, MC_ORPHAN_STATE, MC_ORPHAN_DAYS, MC_ORPHAN_GH (fixture JSON
 {"repo#n": "OPEN|MERGED|CLOSED"} instead of gh), MC_PRWATCH_RUNNING. --dry-run writes nothing.
 """
@@ -261,7 +262,7 @@ def sweep_alert(text):
 
 
 def sweep(st, items):
-    """(c) every SWEEP_HOURS: list open owner PRs/MRs that no live card owns (card safo-pr-card-sweep); write the
+    """(c) every SWEEP_HOURS: list open owner PRs/MRs that no live card owns and no live job claims (card safo-pr-card-sweep); write the
     digest file and keep ONE backlog card `pr-sweep-unowned` on it (made, renoted when the list changes, reopened from
     done when new PRs appear). MC_ORPHAN_SWEEP_HOURS=0 runs it every time; --no-sweep skips it."""
     if "--no-sweep" in sys.argv:
@@ -273,10 +274,13 @@ def sweep(st, items):
         return  # a source failed in the last hour: no gh/GitLab call every tick
     try:
         prs = O.open_prs()
+        rows = O.unowned_prs(items, prs)
+        claimed, links = O.claim_owners(prs, O.live_claims(MC_BIN, mc_coord.path_for(ITEMS)),
+                                         budget=min(O.HEADS_BUDGET_S, 170 - (time.monotonic() - T0))) if rows else (set(), {})
     except Exception as e:  # noqa: BLE001  a partial list must not look complete: keep the last digest
         st["sweepFailTs"] = now
         st["sweepFails"] = int(st.get("sweepFails") or 0) + 1
-        log(f"sweep: open PR list failed, digest unchanged: {str(e)[:200]}")
+        log(f"sweep: open PR list or live claims failed, digest unchanged: {str(e)[:200]}")
         # Card gr-org-rename-pr-tools: this failed about 370 times (2026-12-11 to 12-27) and only the log showed it.
         if st["sweepFails"] >= SWEEP_ALERT_FAILS and not st.get("sweepAlerted"):
             st["sweepAlerted"] = sweep_alert(f"⚠️ The open-PR sweep (mc-orphanheal) failed {st['sweepFails']} times in a row. "
@@ -285,18 +289,23 @@ def sweep(st, items):
     st["sweepFails"] = 0
     if st.get("sweepAlerted") and sweep_alert("✅ The open-PR sweep (mc-orphanheal) works again."):
         st["sweepAlerted"] = False
-    rows = O.unowned_prs(items, prs)
-    if not DRY:  # a 'Card: <id>' line names a live card with no PR link: set it, so mc-prwatch watches the PR
+    unowned = {f"{r['repo']}#{r['num']}" for r in rows}
+    links = {k: c for k, c in links.items() if k in unowned}  # a card that already owns the PR wins
+    rows = [r for r in rows if f"{r['repo']}#{r['num']}" not in claimed]
+    if not DRY:  # the PR text or a live claim names a card with no PR link: set it, so mc-prwatch watches the PR
         by_id = {i.get("id"): i for i in items}
         for p in prs:
-            cid = O.card_from_body(p.get("body"))
+            claim = links.get(f"{p['repo']}#{p['num']}")
+            cid = claim or O.card_from_body(p.get("body"), p.get("title"))
             it = by_id.get(cid) or {}
+            if claim and it and any(O.owning_cards([it], q["repo"], q["num"]) for q in prs):
+                continue  # its note or task names its own open PR: the claimed one is only work on another card's PR
             if it and it.get("s") != "done" and not str(it.get("l") or "").strip() and not O.owning_cards(items, p["repo"], p["num"], exclude=(cid,)):
-                r = subprocess.run([MC_BIN, "field", cid, "l", p["url"], "--from", it.get("s")], env={**os.environ, "MC_BY": "mc-orphanheal"},
+                r = subprocess.run([MC_BIN, "field", cid, "l", p["url"], "--from", it.get("s"), "--expect", "-"], env={**os.environ, "MC_BY": "mc-orphanheal"},
                                    capture_output=True, text=True, timeout=30)
                 if r.returncode == 0:
                     it["l"] = p["url"]
-                    log(f"sweep: {cid} PR link set from its 'Card:' line: {p['url']}")
+                    log(f"sweep: {cid} PR link set from {'its live claim' if claim else 'the card id in the PR text'}: {p['url']}")
     keys = sorted(f"{r['repo']}#{r['num']}" for r in rows)
     st["sweepTs"] = now
     own = sum(1 for r in rows if O.own_repo(r["repo"]))

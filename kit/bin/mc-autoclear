@@ -325,7 +325,7 @@ def r17(items, mb, ledger, now, pg=None, receipt_fn=None, running_jobs=None):
                 and all((by.get(b) or {}).get("s") == "done" for b in bb)
                 and not any(omap.get(b) or b in pending_boat for b in bb) and not it.get("queued")):
             acts.append((iid, "set", [iid, "planned", re.sub(r"\s{2,}", " ", f"🛡️ Blockers done ({', '.join(bb)}); owns open PR "
-                         f"{pg[iid].get('pr')}: resumed. {note.replace(MB_FLAG, '')}").strip()[:600]],
+                         f"{pg[iid].get('pr')}: resumed. {_cut_behind_answer(note.replace(MB_FLAG, ''), 480)}").strip()],
                          "R17 blockers done, owns open PR: resume"))
             mine(iid)
             continue
@@ -1142,6 +1142,12 @@ def _expect_field_str(raw):
     return str(raw).strip()
 
 
+def _cut_behind_answer(note, cap):
+    """The first `cap` characters of a note, but never less than his whole answer at its start: its end can hold a condition."""
+    m = re.match(r"(?s)📨 (?:already )?answered\b.*?(?=⏪ before:|$)|Owner answered (?:[\d, ]+|Other): .*?\. (?:Queued|working: \S+)\.", note)
+    return note[:max(cap, m.end() if m else 0)]
+
+
 def _unblocked_note(note, blockers):
     """Strip stale blocker/unblocked flags and append `[unblocked: <blockers> done]` within 600 chars."""
     uniq = sorted({str(b).strip() for b in (blockers or ()) if str(b).strip()})
@@ -1156,6 +1162,8 @@ def _unblocked_note(note, blockers):
     budget = 600 - len(tag) - 1
     if budget <= 0:
         return tag
+    if len(base) > budget and _cut_behind_answer(base, 0):
+        return f"{_cut_behind_answer(base, budget)} {tag}"
     head = _fit(base, budget)
     # _fit may append " …" beyond budget on edge sentence boundaries; enforce strict <= 600 total.
     while head and len(head) + 1 + len(tag) > 600:
@@ -1270,7 +1278,7 @@ def _decide(it, ctx):
             )
             pending_boat = _boat_mr_pending(ctx, candidates=bb)
             if not any(omap.get(b) or b in pending_boat for b in bb):
-                return [("set", [iid, "partial", (BLOCKED_BY.sub("", note).strip()[:600 - len(BLOCKER_DONE) - 3] + f" [{BLOCKER_DONE}]").strip()], "R15 blocker done")]
+                return [("set", [iid, "partial", (_cut_behind_answer(BLOCKED_BY.sub("", note).strip(), 600 - len(BLOCKER_DONE) - 3) + f" [{BLOCKER_DONE}]").strip()], "R15 blocker done")]
     # R15b planned blocker done (card autogrind-unblocked-card-stall): clear stale blockedBy on autogrind-owned
     # planned cards (task file on disk, not isolate-off, no job, not stopped) once every blocker is done and clear of
     # active orphan-pr-* retarget, pending Boat MR, and open reverse `blocks` edges. Task-less / isolate-off planned
@@ -1318,8 +1326,8 @@ def _decide(it, ctx):
             acts.append(("q", [iid, "-"], f"R2 owner answered {n}"))
             if s in ("waiting", "open", "blocked"):  # blocked too: else R16 re-lists it via src (blocked-question-surfacing)
                 if can_run:
-                    return acts + jobfield + [("set", [iid, "running", f"Owner answered {n}: {opt}. working: {js['live'][0]}."[:400]], "R2 answered")]
-                return acts + [("set", [iid, "partial", f"Owner answered {n}: {opt}. Queued."[:400]], "R2 answered")]
+                    return acts + jobfield + [("set", [iid, "running", f"Owner answered {n}: {opt}. working: {js['live'][0]}."], "R2 answered")]
+                return acts + [("set", [iid, "partial", f"Owner answered {n}: {opt}. Queued."], "R2 answered")]
     # R16 owner-blocked audit (card blocked-question-surfacing, owner 2026-11-05): a blocked card that links an open
     # owner question but has no action never reached Needs you (both boards require `action`). Move it to waiting
     # (q = menu) or give it the action (src only), so the owner sees a direct "Answer" link.
@@ -1344,7 +1352,7 @@ def _decide(it, ctx):
             and not (it.get("gateAgain") and r20(it, [])):  # his answer did not count: the new menu goes first, a started card loses it
         base = re.sub(WORKING, "", MARKS.sub("", note).strip())
         lead = f"working: {js['live'][0]}."
-        return acts + jobfield + [("set", [iid, "running", f"{lead} {base}".strip()[:600]], "R3 job working")]
+        return acts + jobfield + [("set", [iid, "running", f"{lead} {_cut_behind_answer(base, 600 - len(lead))}".strip()], "R3 job working")]
     # R4
     if s == "waiting":
         lm = REPORT_LINK.search(note)
@@ -1546,6 +1554,9 @@ def token():
         return None
 
 
+ANSWER_V = 2  # version of the cached answers: 2 = with his own words (card owner-answer-condition-dropped)
+
+
 def make_answer():
     try:
         cache = json.load(open(QCACHE))
@@ -1554,7 +1565,7 @@ def make_answer():
     tok = token()
 
     def answer(url):
-        if url in cache and cache[url].get("n"):
+        if url in cache and cache[url].get("n") and cache[url].get("v") == ANSWER_V:
             return cache[url]["n"], cache[url]["opt"]
         if url in cache and time.time() - cache[url].get("at", 0) < 55:
             return None
@@ -1568,19 +1579,30 @@ def make_answer():
         except Exception:
             return None
         got = parse_answer(c)
-        cache[url] = {"at": time.time(), "n": got[0] if got else None, "opt": got[1] if got else None}
+        cache[url] = {"v": ANSWER_V, "at": time.time(), "n": got[0] if got else None, "opt": got[1] if got else None}
         os.makedirs(os.path.dirname(QCACHE), exist_ok=True)
         json.dump(cache, open(QCACHE, "w"))
         return got
     return answer
 
 
+# What the bot writes behind a picked number: "+ ✏️ *not before Friday*" (pickedLine in src/ask/askrows.ts) or "· ⌨️ answered by text:
+# *the first, but not today*" (answerByMatch in src/main.ts). His words can have more than one line and end the message.
+HIS_WORDS = re.compile(r"\s*(?:\+\s*✏️\ufe0f?|·\s*(?:🎙|⌨)\ufe0f?\s*answered by (?:voice|text):)\s*(.+)", re.S)
+
+
+def _his_words(text):
+    return re.sub(r"\s+", " ", re.sub(r"^\*|\*$", "", text.strip())).strip()
+
+
 def parse_answer(content):
+    """(number, option) of an answered menu message, with his own words behind the option, never cut: a condition or a no in
+    them must reach the note (card owner-answer-condition-dropped)."""
     m = re.search(r"^✅\s*\*\*(.+?)\*\*", content, re.M)
     if not m:
         # Owner 2026-10-22: a typed "Other" answer shows as "✅ ✏️ *text*"; it is an answer too.
         t = re.search(r"^✅\s*✏️\s*\*(.+?)\*\s*$", content, re.M)
-        return ("Other", t.group(1).strip()[:200]) if t else None
+        return ("Other", t.group(1).strip()) if t else None
     n = m.group(1).strip()
     KEY = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
     opt = n
@@ -1588,7 +1610,11 @@ def parse_answer(content):
         om = re.search("^" + re.escape(KEY[int(n) - 1]) + r"\s*(.+)$", content, re.M)
         if om:
             opt = re.sub(r"\s*\*\*⭐.*$", "", om.group(1)).strip()
-    return n, opt
+    said = HIS_WORDS.match(content, m.end())
+    words = _his_words(said.group(1)) if said else ""
+    # A typed number or the label itself says nothing more than the pick.
+    bare = lambda x: re.sub(r"[\s.!#*_`)]+", " ", x).strip().lower()
+    return n, f"{opt}, Other: {words}" if words and (".." in words or bare(words) not in (bare(n), bare(opt))) else opt
 
 
 def real_unit(name):
@@ -1913,7 +1939,7 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
                 return str(v or "").strip() or "answered by reply"
             ans = "; ".join(f"{_fmt_ans(a.get('answer'))} ({a.get('url') or 'menu'})" for a in already)
             run = run or (lambda argv: subprocess.run([MC, *argv], env={**os.environ, "MC_AUTO": "R11 receipt decisions"}, capture_output=True, text=True))
-            r = run(["set", iid, "partial", _fit(f"↩️ Owner already answered: {ans}. Act on that answer."), *(["--from", frm] if frm else []), *park])
+            r = run(["set", iid, "partial", f"↩️ Owner already answered: {ans}. Act on that answer.", *(["--from", frm] if frm else []), *park])
             if r.returncode == MOVED:
                 return MOVED, r.stderr.strip()
             if r.returncode != 0:

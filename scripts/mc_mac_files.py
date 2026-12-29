@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Files between omarchy-rig and a job on omarchy-mac (card mac-takes-file-jobs).
 
-Owner 2026-12-28 (https://discord.com/channels/1450000000033554432/1450000000394264576/1450000001723858944): a job that
+Owner 2026-12-28 (https://discord.com/channels/1450000000033554432/1450000000394264576/1450000001728053248): a job that
 needs files from the rig can run on the Mac; the files travel over ssh. Design: docs/designs/mac-takes-file-jobs/plan.md.
 
 One file for both computers. mc-mac-worker copies it into the job's work folder on the Mac:

@@ -2,6 +2,7 @@
 // Owner 2026-10-23 (Discord UX item 2): ask the owner for a token without it passing through Discord or a model.
 // Standing rule 2026-11-24: default channel is <#1450000001090519040> (🔐-auth-drops).
 //   secret-drop --name "TaHoma token" --dest ~/.config/tahoma/token [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>]
+//   secret-drop --close <id>   the sign-in finished without the form: remove the Needs-you row (a saved file is kept)
 // The job's Herdr pane ($HERDR_PANE_ID) and --card are sent along, so the owner's replies in 🔐-auth-drops
 // (text, screenshots) come back to this job (card fm-12h-triage).
 // The bot posts a 🔐 button with a one-time, tailnet-only form. The owner pastes the value on the phone; the
@@ -16,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { checkFields, type Field, parseFieldSpec } from "../src/security/secretfields.ts";
+import { closeCommand, parseCloseArg, runClose } from "../src/security/secretclose.ts";
 import { AUTH_DROPS_CHANNEL_ID, DEFAULT_AUTH_DROPS_CHANNEL_ID, resolveAuthDropsChannelId } from "../src/config.ts";
 
 export interface SecretDropRequestBody {
@@ -99,11 +101,20 @@ export function buildSecretDropBody(
   };
 }
 
-const USAGE = `usage: secret-drop --name "<label>" --dest <~/.config/... file> [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>] [--field name:type:label[:required|optional]]... [--schema <json|@file>] (returns immediately by default; --wait polls until receipt; field types: text name email tel address date number textarea select=a|b|c secret; only secret is masked) (default channel: ${AUTH_DROPS_CHANNEL_ID || DEFAULT_AUTH_DROPS_CHANNEL_ID})`;
+const USAGE = `usage: secret-drop --name "<label>" --dest <~/.config/... file> [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>] [--field name:type:label[:required|optional]]... [--schema <json|@file>] (returns immediately by default; --wait polls until receipt; field types: text name email tel address date number textarea select=a|b|c secret; only secret is masked) (default channel: ${AUTH_DROPS_CHANNEL_ID || DEFAULT_AUTH_DROPS_CHANNEL_ID})
+       secret-drop --close <id>   (the sign-in finished without the form: remove the Needs-you row)`;
 
 if (import.meta.main) {
   const PORT = Number(process.env.OMP_BOT_HTTP_PORT ?? 47821);
   const args = process.argv.slice(2);
+  let closeId: string | null;
+  try {
+    closeId = parseCloseArg(args);
+  } catch (e) {
+    console.error(`secret-drop: ${(e as Error).message}`);
+    process.exit(2);
+  }
+  if (closeId) process.exit(await runClose("drop", closeId, PORT));
   if (args.includes("--help") || args.includes("-h")) {
     console.log(USAGE);
     process.exit(0);
@@ -135,6 +146,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   console.log(`🔐 Button posted for "${body.name}" (${j.message ?? "Discord"}). Expires ${new Date(j.expiresAt!).toLocaleTimeString()}.`);
+  console.log(`If the sign-in finishes without it: ${closeCommand(import.meta.path, j.id)}`);
   if (!wait) {
     console.log(`Check later: GET 127.0.0.1:${PORT}/secret-drop/${j.id}`);
     process.exit(0);
@@ -155,6 +167,8 @@ if (import.meta.main) {
           ? "secret-drop: the bot no longer knows this drop (restart?)"
           : s.state === "expired"
             ? "⌛ Expired before the owner sent the value."
+            : s.state === "closed"
+            ? "✅ Closed: the sign-in finished without this form. Nothing was saved."
             : "❌ The value could not be saved (nothing written). Ask again.",
       );
       process.exit(3);

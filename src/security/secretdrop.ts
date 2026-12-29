@@ -44,8 +44,8 @@ export interface Drop {
   overwrite: boolean;
   createdAt: number;
   expiresAt: number;
-  /** "failed": the write failed; the link is used up and the agent must ask again. */
-  state: "waiting" | "received" | "expired" | "failed";
+  /** "failed": the write failed; the link is used up and the agent must ask again. "closed": its sign-in finished without it. */
+  state: "waiting" | "received" | "expired" | "failed" | "closed";
   chars?: number;
   receivedAt?: number;
   /** Channel to tell when the value arrived (no value, only the length). */
@@ -56,7 +56,13 @@ export interface Drop {
   fields: Field[];
   /** The poster asks again by itself (claude-login-watch), so the bot posts no "still want to give this secret?" menu. */
   ownRetry?: boolean;
+  /** Set on expiry: settles when the bot has asked whether the owner still wants to give this secret. */
+  asked?: Promise<unknown>;
 }
+
+/** Answer of a close by id: `already` means it was no longer open. Never a value. */
+export type SecretKind = "drop" | "pickup";
+export type SecretCloseResult = { id: string; state: string; already: boolean };
 
 /** Status view (no secret, ever). */
 export type DropStatus = Pick<Drop, "id" | "name" | "dest" | "state" | "expiresAt"> & { chars?: number };
@@ -118,6 +124,16 @@ export function writeSecretFile(dest: string, value: string, overwrite: boolean)
   }
 }
 
+/** Constant-time lookup by id. */
+function findById<T extends { id: string }>(items: Iterable<T>, id: string): T | null {
+  const given = Buffer.from(id);
+  for (const x of items) {
+    const b = Buffer.from(x.id);
+    if (b.length === given.length && timingSafeEqual(b, given)) return x;
+  }
+  return null;
+}
+
 export class SecretDrops {
   private drops = new Map<string, Drop>();
   /** Called once when a waiting drop expires (lazy on any access, or via sweep()). */
@@ -148,12 +164,19 @@ export class SecretDrops {
   /** Constant-time lookup by id. */
   get(id: string, now = Date.now()): Drop | null {
     this.prune(now);
-    const given = Buffer.from(id);
-    for (const d of this.drops.values()) {
-      const b = Buffer.from(d.id);
-      if (b.length === given.length && timingSafeEqual(b, given)) return d;
-    }
-    return null;
+    return findById(this.drops.values(), id);
+  }
+
+  /**
+   * Card secret-rows-close-on-success: the sign-in this form serves is done, so the form takes no value any more.
+   * `already`: it was no longer open. No prune first: a form that is just past its time closes without the "expired" question.
+   */
+  close(id: string): { drop: Drop; already: boolean } | null {
+    const drop = findById(this.drops.values(), id);
+    if (!drop) return null;
+    const already = drop.state !== "waiting" && drop.state !== "failed";
+    if (!already) drop.state = "closed";
+    return { drop, already };
   }
 
   status(id: string, now = Date.now()): DropStatus | null {
@@ -169,6 +192,7 @@ export class SecretDrops {
     const d = this.get(id, now);
     if (!d) return { error: "This link is not valid.", status: 404 };
     if (d.state === "received" || d.state === "failed") return { error: "This link was already used.", status: 410 };
+    if (d.state === "closed") return { error: "This form is closed: the sign-in is already done.", status: 410 };
     if (d.state === "expired" || now > d.expiresAt) return { error: "This link has expired.", status: 410 };
     const get = typeof value === "string" ? () => value : value;
     const got = collectValues(d.fields, get);
@@ -186,6 +210,18 @@ export class SecretDrops {
     d.chars = got.chars;
     d.receivedAt = now;
     return { chars: got.chars, drop: d };
+  }
+
+  /** A form that ended before this start of the bot, so its job can still close it by id. It takes no value. */
+  recall(f: { id: string; name: string; channelId: string; messageId: string }, now = Date.now()): Drop {
+    const d: Drop = { ...f, dest: "", overwrite: false, createdAt: now, expiresAt: now, state: "expired", fields: LEGACY_FIELDS };
+    this.drops.set(d.id, d);
+    return d;
+  }
+
+  /** False: a later form of the same name expired too, so the "expired" question of that name is not about this one. */
+  isLatestExpired(d: Drop): boolean {
+    return [...this.drops.values()].findLast((x) => x.name === d.name && x.state === "expired" && !x.ownRetry) === d;
   }
 
   /** Card needsyou-no-dead-links: message ids of drops still waiting for the owner's paste (live owner steps). */
@@ -228,10 +264,13 @@ export class SecretDrops {
     for (const [k, d] of this.drops) {
       if (d.state === "waiting" && now > d.expiresAt) {
         d.state = "expired";
+        this.drops.delete(k); // to the end: isLatestExpired goes by the order of expiry
+        this.drops.set(k, d);
         expired.push(d);
         this.onExpired?.(d);
       }
-      if (now - d.expiresAt > 24 * 60 * 60_000) this.drops.delete(k);
+      // An expired form stays: its question has no time limit, and the job closes it by this id.
+      if (now - d.expiresAt > 24 * 60 * 60_000 && (d.state !== "expired" || d.ownRetry)) this.drops.delete(k);
     }
     return expired;
   }
@@ -311,12 +350,21 @@ export class SecretPickups {
   /** Constant-time lookup by id. */
   get(id: string, now = Date.now()): Pickup | null {
     this.prune(now);
-    const given = Buffer.from(id);
-    for (const p of this.pickups.values()) {
-      const b = Buffer.from(p.id);
-      if (b.length === given.length && timingSafeEqual(b, given)) return p;
+    return findById(this.pickups.values(), id);
+  }
+
+  /** The sign-in this copy page serves is done: wipe the value. `already`: it was no longer open. */
+  close(id: string, now = Date.now()): { pickup: Omit<Pickup, "value">; already: boolean } | null {
+    const p = findById(this.pickups.values(), id);
+    if (!p) return null;
+    const already = p.state !== "waiting";
+    p.value = null;
+    if (!already) {
+      p.state = "cleared";
+      p.clearedAt = now;
     }
-    return null;
+    const { value: _value, ...pickup } = p;
+    return { pickup, already };
   }
 
   status(id: string, now = Date.now()): PickupStatus | null {
@@ -504,6 +552,7 @@ export function startSecretDropServer(
         const d = deps.drops.get(id);
         if (!d) return new Response(messagePage("Not found", "This link is not valid."), { status: 404, headers: HTML });
         if (d.state === "received" || d.state === "failed") return new Response(messagePage("Already used", "This link was already used. Ask the agent for a new one if needed."), { status: 410, headers: HTML });
+        if (d.state === "closed") return new Response(messagePage("Closed", "This form is closed: the sign-in is already done."), { status: 410, headers: HTML });
         if (d.state === "expired") return new Response(messagePage("Expired", "This link has expired. Ask the agent for a new one."), { status: 410, headers: HTML });
         return new Response(formPage(d), { headers: HTML });
       }

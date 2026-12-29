@@ -1007,7 +1007,7 @@ describe("mc-spawn per-stack cap + queue (owner 2026-11-01, card fm-job-cap-ci-w
     writeFileSync(join(dir, "usage.json"), JSON.stringify({ capacity: { anthropic: [{ accounts: 2, usedAccounts: 1.9 }] }, reports: [] }));
     expect(drain().out).toContain("sweep hand-offs wait: Claude usage 95%");
     lowUsage();
-    env.MC_SPAWN_HANDOFF_QUIET = "00:00-23:59";
+    env.MC_SPAWN_HANDOFF_QUIET = "00:00-24:00";
     expect(drain().out).toContain("sweep hand-offs wait: quiet hours");
     expect(launches()).toHaveLength(0);
     env.MC_SPAWN_HANDOFF_QUIET = "";
@@ -1032,7 +1032,7 @@ describe("mc-spawn per-stack cap + queue (owner 2026-11-01, card fm-job-cap-ci-w
     expect(drain().out).toContain("sweep hand-offs wait: Claude usage 95%");
     // usageMax null (the rig's config since 2026-11-20): usage no longer holds it, quiet hours still do
     writeFileSync(join(dir, "autogrind-config.json"), JSON.stringify({ usageMax: null }));
-    env.MC_SPAWN_HANDOFF_QUIET = "00:00-23:59";
+    env.MC_SPAWN_HANDOFF_QUIET = "00:00-24:00";
     expect(drain().out).toContain("sweep hand-offs wait: quiet hours");
     expect(launches()).toHaveLength(0);
     env.MC_SPAWN_HANDOFF_QUIET = "";

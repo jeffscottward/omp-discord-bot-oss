@@ -282,9 +282,21 @@ export class OwnerQuestions {
   }
   /** A new form for the same secret replaces the "expired" question. */
   async formPosted(name: string): Promise<void> {
-    const id = expiredQuestion(name).id;
-    const old = this.d.asks.openSets().filter((s) => s.questions.some((q) => q.id === id)).map((s) => s.setId);
+    const old = this.expiredMenus(name).map((s) => s.setId);
     if (old.length) await this.d.strip(this.d.asks.close(old, "asked-again"), "-# ⌛ Closed: a new secret form replaces it.");
+  }
+  /** The sign-in finished without the expired form: close its question. Returns the message ids of the closed menus. */
+  async formDone(name: string): Promise<string[]> {
+    const old = this.expiredMenus(name).filter((s) => !s.answered);
+    if (!old.length) return [];
+    const done = this.d.asks.close(old.map((s) => s.setId), "closed");
+    this.d.changed();
+    await this.d.strip(done, "-# ✅ Closed: the sign-in is done.");
+    return old.filter((s) => done.includes(s.setId)).flatMap((s) => Object.values(s.messageIds ?? {}));
+  }
+  private expiredMenus(name: string): AskSet[] {
+    const id = expiredQuestion(name).id;
+    return this.d.asks.openSets().filter((s) => s.questions.some((q) => q.id === id));
   }
 
   /** mc records every destroyed card here before it asks the bot to close the card's menus. */

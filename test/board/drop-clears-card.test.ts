@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DROP_EXPIRED_NOTE, DROP_RECEIVED_NOTE, dropCardCommands } from "../../src/board/dropcards.ts";
+import { DROP_CLOSED_NOTE, DROP_EXPIRED_NOTE, DROP_RECEIVED_NOTE, dropCardCommands } from "../../src/board/dropcards.ts";
 import { type Drop, SecretDrops } from "../../src/security/secretdrop.ts";
 
 const url = (m: string) => `https://discord.com/channels/1/2/${m}`;
@@ -26,6 +26,7 @@ describe("drop outcome clears cards", () => {
   });
   test("expired note; unrelated message clears nothing", () => {
     expect(dropCardCommands(cards, "1450000000381681664", "expired")[0]).toEqual(["set", "other", "partial", DROP_EXPIRED_NOTE]);
+    expect(dropCardCommands(cards, "1450000000381681664", "closed")[0]).toEqual(["set", "other", "partial", DROP_CLOSED_NOTE]);
     expect(dropCardCommands(cards, "1450000000385875968", "received")).toEqual([]);
   });
 });

@@ -92,7 +92,7 @@ def normalize_skip_reason(reason: str) -> str:
         return "blocked by another card"
     if low.startswith("waits until "):
         return "time gate (future date)"
-    if "service deploy starts only" in low:
+    if "service deploy starts only" in low or "the deploy is done; its check starts only" in low:
         return "market-hours deploy gate"
     if "auto-started" in low and "already" in low:
         return "retry cap reached"

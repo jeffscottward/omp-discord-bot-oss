@@ -6,10 +6,14 @@
 //
 // Usage:
 //   bun scripts/secret-pickup.ts (--file <path> | --stdin) --name "<label>" [--email <email>] [--note "<note>"] [--ttl-min 15] [--channel <id>] [--card <id>]
+//   bun scripts/secret-pickup.ts --close <id>
+//     Run this when the sign-in the value was for is verified: it wipes the value, removes the Needs-you row and marks
+//     the Discord message done (card secret-rows-close-on-success). The post prints this command as `close`.
 
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolveAuthDropsChannelId } from "../src/config.ts";
+import { closeCommand, parseCloseArg, runClose } from "../src/security/secretclose.ts";
 
 export interface SecretPickupRequestBody {
   name: string;
@@ -23,7 +27,7 @@ export interface SecretPickupRequestBody {
 }
 
 const USAGE =
-  "Usage: secret-pickup (--file <path> | --stdin) --name <label> [--email <email>] [--note <note>] [--ttl-min 15] [--channel <id>] [--card <id>]";
+  "Usage: secret-pickup (--file <path> | --stdin) --name <label> [--email <email>] [--note <note>] [--ttl-min 15] [--channel <id>] [--card <id>]\n       secret-pickup --close <id>   (the sign-in is verified: wipe the value and remove the Needs-you row)";
 
 const KNOWN_FLAGS: Record<string, true> = {
   "--stdin": true,
@@ -184,6 +188,14 @@ export function buildSecretPickupBody(
 if (import.meta.main) {
   const PORT = Number(process.env.OMP_BOT_HTTP_PORT ?? 47821);
   const args = process.argv.slice(2);
+  let closeId: string | null;
+  try {
+    closeId = parseCloseArg(args);
+  } catch (e) {
+    console.error(`secret-pickup: ${(e as Error).message}`);
+    process.exit(2);
+  }
+  if (closeId) process.exit(await runClose("pickup", closeId, PORT));
   let body: SecretPickupRequestBody;
   try {
     const parsed = parseSecretPickupOptions(args, process.env);
@@ -217,5 +229,5 @@ if (import.meta.main) {
     console.error(`secret-pickup: ${j?.error ?? `HTTP ${r.status}`}`);
     process.exit(1);
   }
-  console.log(JSON.stringify({ id: j.id, url: j.url, expiresAt: j.expiresAt, message: j.message }));
+  console.log(JSON.stringify({ id: j.id, url: j.url, expiresAt: j.expiresAt, message: j.message, close: closeCommand(import.meta.path, j.id!) }));
 }

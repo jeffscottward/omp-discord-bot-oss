@@ -2771,6 +2771,9 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
     rec = {"card": iid, "result": a[2], "summary": _fit_url_safe(summary, 600), "evidence": ev[:20],
            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "tsMs": int(now * 1000),
            "pane": os.environ.get("HERDR_PANE_ID", ""), "by": who(), **extra}
+    if len(rec["summary"]) < len(summary.rstrip()):  # card host-yes-covers-cut-step: two steps can differ behind the cut only
+        import hashlib
+        rec["summaryVersion"] = hashlib.sha256(summary.encode("utf-8", "replace")).hexdigest()[:8]
     os.makedirs(RECEIPTS, exist_ok=True)
     path = os.path.join(RECEIPTS, iid + ".json")
     tmp = f"{path}.tmp.{os.getpid()}"

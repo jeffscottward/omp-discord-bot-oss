@@ -7,8 +7,8 @@
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
-/** `name`, `card`: secret forms only (not copy pages), so a form lost by a restart is asked again. */
-export type SecretForm = { channelId: string; messageId: string; name?: string; card?: string };
+/** `name`, `card`, `id`: secret forms only (not copy pages), so a form lost by a restart is asked again and can be closed. */
+export type SecretForm = { channelId: string; messageId: string; name?: string; card?: string; id?: string };
 
 /** The state file keeps only the newest entries. */
 export const SECRET_FORMS_CAP = 200;
@@ -36,6 +36,13 @@ export function saveSecretForms(file: string, list: SecretForm[], log: (msg: str
 /** A form message was posted. */
 export function addSecretForm(file: string, form: SecretForm, log?: (msg: string) => void): void {
   saveSecretForms(file, [...readSecretForms(file), form], log);
+}
+
+/** The form is done, but its message is not edited yet: a restart cleans the message up and does not ask again. */
+export function secretFormDone(file: string, messageId: string, log?: (msg: string) => void): void {
+  const list = readSecretForms(file);
+  if (!list.some((f) => f.messageId === messageId && f.name)) return;
+  saveSecretForms(file, list.map((f) => (f.messageId === messageId ? { channelId: f.channelId, messageId } : f)), log);
 }
 
 /** A form message was used (it became the receipt) or it expired (it was deleted). */

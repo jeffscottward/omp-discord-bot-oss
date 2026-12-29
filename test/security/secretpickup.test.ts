@@ -304,6 +304,7 @@ describe("scripts/secret-pickup.ts CLI builder", () => {
         url: "https://omarchy-rig.example-tailnet.ts.net/secret-drop/pickup/pickup-test-id",
         expiresAt: 1_700_000_900_000,
         message: "https://discord.com/channels/1/2/3",
+        close: `bun ${script} --close pickup-test-id`,
       });
       expect(received).toHaveLength(1);
       expect(received[0]).toEqual({

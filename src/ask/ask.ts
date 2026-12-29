@@ -635,9 +635,11 @@ export class AskStore {
 
   /**
    * Record a pick. Returns the set when this pick completed it (it is then removed), "partial"
-   * while questions remain, or "unknown" for an expired/unknown set or bad index/values.
+   * while questions remain, or "unknown" for an expired/unknown set or bad index/values. `words` (card
+   * owner-answer-condition-dropped): what he typed or said beside the option it was matched to. It is stored behind the label
+   * as "Other: <words>", so no reader takes the pick for a plain one.
    */
-  answer(customId: string, values: string[], now = Date.now(), freeText?: string): AskSet | "partial" | "unknown" {
+  answer(customId: string, values: string[], now = Date.now(), freeText?: string, words = ""): AskSet | "partial" | "unknown" {
     this.prune(now);
     const m = customId.slice(ASK_PREFIX.length).match(/^([a-z0-9]+):(\d+)$/);
     const set = m ? this.sets.get(m[1]!) : undefined;
@@ -652,6 +654,7 @@ export class AskStore {
     else freeText = typed;
     if (freeText) picked.push(`Other: ${freeText}`);
     if (!picked.length || (!q.multi && picked.length > 1)) return "unknown";
+    if (words.trim()) picked.push(`Other: ${words.trim()}`);
     // Card ux-answer-moves-card: was this question of an already answered set only asked back (clarify, or an "Other"
     // that asks back)? Then a real pick is the set's new answer time (its card moves on it).
     const wasBack = set.answered === true && askedBack(set, q);
@@ -664,7 +667,7 @@ export class AskStore {
     if (real && set.clarify?.[q.id]) delete set.clarify[q.id];
     const refreshed = wasBack && real && !set.questions.some((x) => askedBack(set, x));
     if (refreshed) set.answeredAt = now;
-    const via: AnswerVia = freeText?.trim() ? "other" : "pick";
+    const via: AnswerVia = freeText?.trim() || words.trim() ? "other" : "pick";
     (set.responded ??= {})[qiKey] = { at: now, via };
     if (set.responseTimes) delete set.responseTimes[qiKey];
 

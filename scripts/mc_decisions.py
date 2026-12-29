@@ -311,6 +311,13 @@ _NOT_NOW = re.compile(r"(?i)\b(?:current|old|older|existing|present|previous|sam
                       r"|\w+days?|weeks?|months?|quarters?|years?|holidays?|christmas|easter|\d{1,2}[-/]\d{1,2})\b")
 
 
+def adds_condition(words):
+    """True when the words that he typed beside a picked option refuse it, put it off or limit it ("the first, but not today",
+    "start it when I am home"). "The first" names the option. For readers that act on [<option>, "Other: <words>"] of asks.json."""
+    s = re.sub(r"(?i)\bthe\s+first\b", " ", str(words or "").replace("_", " "))
+    return is_refusal(s) or bool(_NOT_NOW.search(s)) or bool(re.search(r"(?i)\b(?:only|provided|assuming|except|as\s+(?:long|soon)\s+as)\b", s))
+
+
 def is_go_ahead(answer):
     """True when a stored owner answer clearly says go: it starts with a go-ahead word, and tells no refusal, no later time
     and no old state. Every other answer ("After Christmas") counts as a no: that costs one menu, never an approval."""

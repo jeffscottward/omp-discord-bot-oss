@@ -790,10 +790,16 @@ _ANSWER_START = re.compile(r"(?i)^\W*(?:he|his|they|answer\w*|reply|no|nope|not|
                            r"|maybe|clos\w*|declin\w*|denied|reject\w*|refus\w*)\b")
 
 
+# mc-autoclear R2 writes his whole answer between these fixed words, also one of more than one sentence.
+_R2_ANSWER = re.compile(r"(?s)\bOwner answered (?:[\d, ]+|Other): (.*?)\. (?:Queued|working: \S+)\.(?=\s|$)")
+
+
 def owner_said_no(note):
     """True when the note tells a refusal of the owner: a sentence that names him and a refusal in any order ("Owner said not
     now", "Declined by the owner"), or an answer in the sentence after it. The words that ask for his approval, a list of
     choices that starts with a go-ahead, and fixed notices tell no answer."""
+    if any(mc_decisions.refusal_words(m.group(1)) for m in _R2_ANSWER.finditer(str(note or ""))):
+        return True
     after = False  # the sentence before this one names him or asks for his approval
     for x in re.split(r"[.;!?|](?=\s|$)|\n|⏪ before:", _FIXED_NOTE.sub(" ", _own_note(str(note or "")))):
         if not x.strip():
@@ -816,7 +822,16 @@ def answer_is_no(note):
     if not m:
         return False
     text = re.sub(r"https?://\S+|;\s*working\b", " ", m.group(1))
-    return mc_decisions.is_refusal(text) or not re.search(r"[^\W\d_]{2}", text) or "…" in text or "?" in text  # cut at 120 characters, or a question back
+    # A long answer of the bot's own mark can hold a condition that no word list knows ("only when I am home"): it is no plain
+    # go-ahead. "…": an older note, cut at 120 characters. "?": a question back.
+    return mc_decisions.is_refusal(text) or not re.search(r"[^\W\d_]{2}", text) or "…" in text or "?" in text \
+        or ("already" not in m.group(0)[:12] and len(re.sub(r"\s+", " ", TOOL_TEXT.sub(" ", text)).strip(" :")) > 120)
+
+
+def answer_has_words(note):
+    """True when the bot's answer mark holds more than a picked option ("Approve, Other: yes, at 6pm"): no plain go-ahead."""
+    head = str(note or "").split("⏪ before:")[0]
+    return bool(re.search(r"📨 (?:already )?answered\b[^\n]*?[^\s:][,;] Other:", head))
 
 
 def gate_approvable(it):
@@ -1221,8 +1236,9 @@ def _pick_of(x):
     return (qs[0], said[0], at) if at and _num(x, "ownerAt") <= at else None
 
 
-def last_host_yes_ms(cid, need_lines, bot_dir=None):
-    """Epoch ms of the owner's last yes on one of our own rig access menus for card `cid`, 0 = none."""
+def last_host_yes_ms(cid, need_lines, bot_dir=None, vias=("pick", "other")):
+    """Epoch ms of the owner's last yes on one of our own menus (`need_lines`) for card `cid`, 0 = none. A yes with more words
+    ("other") counts here too: it approves nothing, but the next menu then needs a question id of its own."""
     try:
         with open(os.path.join(_bot_dir(bot_dir), "asks.json"), encoding="utf-8") as f:
             asks = json.load(f)
@@ -1231,7 +1247,7 @@ def last_host_yes_ms(cid, need_lines, bot_dir=None):
     last = 0
     for x in _ask_sets(asks, "closed", "sets") if isinstance(asks, dict) else ():
         a, qs = x.get("answers"), x.get("questions")
-        if x.get("card") == cid and x.get("answerVia") == "pick" and isinstance(a, dict) and isinstance(qs, list) \
+        if x.get("card") == cid and x.get("answerVia") in vias and isinstance(a, dict) and isinstance(qs, list) \
                 and any(isinstance(q, dict) and any(n in str(q.get("question") or "") for n in need_lines) for q in qs) \
                 and any(isinstance(v, list) and any(isinstance(t, str) and t in _HOST_YES for t in v) for v in a.values()):
             last = max(last, _num(x, "closedAt"), _num(x, "answeredAt"))
@@ -1348,7 +1364,7 @@ TOOL_TEXT = re.compile("|".join((
     r"\[ci-infra \S+ fixed on the base: [^\]]*\]",  # mc_ciinfra
     r"\[(?:job (?:ended|stopped)|blocker done|stopped)[;,] [^\]]{0,40}needs check\]",  # mc-autoclear R8 and R15, mc-jobwatch, mc-stallheal
     r"\[dashboard: ask menu open \([^)]*\)\]",  # src/main/card-ask.ts
-    r"^📨 answered .*? ⏪ before: |^📨 answered \d\d:\d\d(?:: .{1,120}|; working)$",  # src/board/queued.ts (answeredNote cuts at 120)
+    r"^📨 answered .*? ⏪ before: |^📨 answered \d\d:\d\d(?:: .{1,120}|; working)$",  # src/board/queued.ts (a longer answer without a note before it counts as a change: a new menu)
     r"^📨 already answered \(.*\): https://\S+$|^🤖 auto-decided \(owner rule 2026-11-19, no hard gate\): \S+$",  # mc set, in place of the note
     r"↩️ owner reversed the auto-decision(?:\. Before: )?",  # src/ask/card-gate.ts
     re.escape(AUTO_APPROVED_MARK) + r" \(\S+\):(?: the job does the work this card names and asks again before a gated step\.)?",  # mc-autoclear R20
@@ -1517,6 +1533,12 @@ def cut_note(text, cap=560):
     """The last `cap` characters of a card note, behind its approval mark when it has one: a cut mark would end the
     approval (card gate-menu-auto-approve)."""
     s = str(text or "").strip()
+    said = re.match(r"(?s)📨 (?:already )?answered\b.*?(?:⏪ before: ?|$)", s) or re.match(_R2_ANSWER.pattern + r"\s*", s)
+    if said and len(s) > cap:  # his whole answer stays in front: a cut one hides a no or a condition
+        head, rest = said.group(0), s[said.end():]
+        if not rest:
+            return s if len(s) <= 4500 else s[:4000] + " … " + s[-cap:]  # tools append their marks here again and again
+        return head + ("…" + rest[-cap:] if len(rest) > cap else rest)
     m = re.match(re.escape(AUTO_APPROVED_MARK) + r" \(\S+\):", s)
     if len(s) <= cap or not m:
         return s[-cap:]
