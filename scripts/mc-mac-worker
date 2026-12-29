@@ -330,6 +330,7 @@ if [ "${{1:-}}" = git ]; then
     echo "rig: refused: git ${{!n}} changes a repo that other jobs use; run it in your own checkout (to push: publish)" >&2; exit 2 ;;
   esac
 fi
+python3 "$(dirname "$0")/../files.py" login "$@" || exit 2
 {'python3 "$(dirname "$0")/../files.py" units "$@" || exit 2' if sandbox else ''}
 cmd={q_rig_cd}
 for arg in "$@"; do

@@ -828,7 +828,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
   });
 
   test("ux-audit-d-20261214 & stack-board-mq-format: selectQueueBoardHeader, isQueueBoardText, animated spinning gear, and buildStackLiveMap activeSubagents", () => {
-    const SPIN = "<a:spin_gear:1450000000109051904>";
+    const SPIN = "<a:spin_gear:1450000000125829120>";
     expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3 })).toBe("⚙️ **Running** (3)");
     expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3, gear: SPIN })).toBe(`${SPIN} **Running** (3)`);
     expect(selectQueueBoardHeader({ runningCount: 1, waitingCount: 0, stackRunningCount: 3, gear: SPIN })).toBe(QUEUE_BOARD_HEADER);
@@ -975,9 +975,9 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
   });
 
   test("stack-board-mq-format: fitBoardSections reserves Stats, Needs you, notices, and Dashboard bookend under 1900 chars with no duplicate overflow", () => {
-    const SPIN = "<a:spin_gear:1450000000109051904>";
+    const SPIN = "<a:spin_gear:1450000000125829120>";
     const stackRunning = Array.from({ length: 12 }, (_, i) =>
-      `${SPIN}🖥️<:prov_google:1450000001040187392>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/chief/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000016777216/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
+      `${SPIN}🖥️<:prov_google:1450000001056964608>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/chief/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000033554432/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
     );
     const out = fitBoardSections({
       head: [BOARD_RULE, runningBoardHeader(12, SPIN), BOARD_SUB],

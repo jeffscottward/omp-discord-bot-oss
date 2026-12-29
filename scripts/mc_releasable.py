@@ -2,7 +2,7 @@
 """Releasable-card auto-check & automatic owner-menu fallback (card autogrind-releasable-auto-check).
 
 Implements the owner's hard rule (2026-12-04,
-https://discord.com/channels/1450000000016777216/1450000000331350016/1450000001371537408):
+https://discord.com/channels/1450000000033554432/1450000000348127232/1450000001388314624):
 1. Any `planned` (or eligible parked) card that is unblocked and NOT genuinely calendar-blocked
    (future `until` / future date / closed deploy window) or gated by a required owner gate
    (trading orders/arming, risk settings, money movement, security/credentials/access,
@@ -1035,7 +1035,7 @@ def ask_releasable(
     *,
     dry_run: bool = False,
     post_url: str = "http://127.0.0.1:47821/post",
-    channel_id: str = "1450000000037748736",
+    channel_id: str = "1450000000054525952",
     mc_bin: str = "mc",
     now_ms_fn: Any = None,
     log_fn: Any = None,

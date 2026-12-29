@@ -870,6 +870,8 @@ def stack_default(c, text, stack, why, *, deps):
     card names no repo (or only a partial word), or it ties nothing but default repos of the stack and their clones. Any
     text that can name another repo, or a negative word next to a default's name, keeps the ask. A link of the card into a
     default repo is no such text: that repo is then the answer in place of the code or docs default (owner 2026-12-27)."""
+    if c.get("id") in getattr(deps, "REPO_ANSWERED", ()) and stack in mc_stack_repos.always_stacks(getattr(deps, "STACK_REPOS_FILE", None)):
+        return "", ""  # as in always_default: an owner answer that is not applied yet wins
     tied = {os.path.realpath(p) for p in getattr(why, "repos", ())}
     # A link into a listed copy that has no checkout here is a link into the default repo.
     _, _, unresolved = str(why).partition("unresolved remote repo: ")
@@ -1001,6 +1003,7 @@ def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
     (DEFAULT_REPOLESS_CWD, 'repoless') when the task declares `Repo: none`, or when no repo is found
     and the card neither names a broken/unresolved/ambiguous repo nor matches a repo-required keyword/stack.
     Before that last fallback it takes the repo of the job that found the card (how = "found-by", see found_by_repo)."""
+    stack = mc_stack_repos.routing_stack(c, stack, getattr(deps, "STACK_REPOS_FILE", None))
     cwd, how = (repo_fn or getattr(deps, "repo_choice", lambda *_a, **_kw: repo_choice(*_a, deps=deps, **_kw)))(c, text, stack)
     always = _call(deps, "always_default", always_default, c, text, stack, cwd, how)
     if always:
@@ -1121,20 +1124,36 @@ def cwd_for(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, *, d
     """The repo the job starts in (a worktree of it), or None: never a main checkout or ~/Github."""
     return _call(deps, "repo_choice", repo_choice, c, text, stack, idx, nested, cmds, remotes=remotes)[0]
 
-def write_repo_line(tp, repo, *, deps):
+# The self-healing harness writes this line in the header of the task of a unit fix card.
+_UNKNOWN_REPO = re.compile(r"\A((?:(?!##|```).*\n)*?)Repo: \(unknown: .*")
+
+def _repo_line(repo, *, deps):
+    return (f"Repo: {repo.replace(deps.HOME, '~', 1) if repo.startswith(deps.HOME + os.sep) else repo} "
+            "(chosen by mc-autogrind; the job works in a worktree of it)")
+
+def known_repo_text(text, repo, how, *, deps):
+    """The task text with the chosen repo in place of `Repo: (unknown: find the repo that owns <unit> first)`, so the job
+    does not search for it. Only for a stack default: any other choice for such a card is a guess from its words."""
+    if how != "stack-default":
+        return text
+    return _UNKNOWN_REPO.sub(lambda m: m.group(1) + _repo_line(repo, deps=deps), text, count=1)
+
+def write_repo_line(tp, repo, how="", *, deps):
     """Write the repo autogrind chose into the task file (`Repo: ~/Github/...` after the Flow:/title line), so the
-    job and later runs read the same repo. (text, wrote); a task that already has a Repo: line is left alone."""
+    job and later runs read the same repo. (text, wrote); a task that already has a Repo: line is left alone, except for
+    the unknown-repo line of the self-healing harness (known_repo_text)."""
     text = getattr(deps, "open", open)(tp, encoding="utf-8", errors="replace").read()
-    if re.search(r"(?im)^\s*[-*]?\s*repo\s*:", text):
-        return text, False
-    lines = text.split("\n")
-    at = next((i + 1 for i, ln in enumerate(lines[:12]) if re.match(r"\s*Flow:", ln)), 1 if lines and lines[0].startswith("#") else 0)
-    lines.insert(at, f"Repo: {repo.replace(deps.HOME, '~', 1) if repo.startswith(deps.HOME + os.sep) else repo} "
-                     "(chosen by mc-autogrind; the job works in a worktree of it)")
-    text = "\n".join(lines)
+    new = known_repo_text(text, repo, how, deps=deps)
+    if new == text:
+        if re.search(r"(?im)^\s*[-*]?\s*repo\s*:", text):
+            return text, False
+        lines = text.split("\n")
+        at = next((i + 1 for i, ln in enumerate(lines[:12]) if re.match(r"\s*Flow:", ln)), 1 if lines and lines[0].startswith("#") else 0)
+        lines.insert(at, _repo_line(repo, deps=deps))
+        new = "\n".join(lines)
     with getattr(deps, "open", open)(tp, "w", encoding="utf-8") as f:
-        f.write(text)
-    return text, True
+        f.write(new)
+    return new, True
 
 def link_lines(c, *, deps):
     out = []
@@ -1549,4 +1568,4 @@ def confirm_started(rows, *, deps):
     return rows
 
 _PURE_EXPORTS = ('GENERIC_REPO_NAMES', '_WORD', 'MC_OWN_TEXT', 'REPO_REQUIRED_RE', 'REPO_REQUIRED_STACKS', 'FOUND_BY', 'RIG_CARD_PATH', 'DOCS_CARD_PATH', 'CODE_WORDS', '_TEXT_APPEND', '_TEXT_TARGET', '_HOST_RIG_WORDS')
-_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'stack_defaults', '_default_slugs', '_linked_defaults', '_names_other_repo', 'stack_default', '_declared_repo', 'always_default', 'card_needs_repo', 'resolve_run_cwd', 'found_by_repo', 'start_folder_note', 'cwd_for', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')
+_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'stack_defaults', '_default_slugs', '_linked_defaults', '_names_other_repo', 'stack_default', '_declared_repo', 'always_default', 'card_needs_repo', 'resolve_run_cwd', 'found_by_repo', 'start_folder_note', 'cwd_for', 'known_repo_text', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')

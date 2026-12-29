@@ -6,7 +6,7 @@ import { AskStore, dropRepeatedQuestions, type AskQuestion } from "../../src/ask
 import { CARD_GATE_QUESTION } from "../../src/ask/card-gate.ts";
 import { findAnswered, planReask, ReaskBreaker, REASK_WINDOW_MS } from "../../src/ask/reask.ts";
 
-const CHIEF = "1450000000020971520";
+const CHIEF = "1450000000037748736";
 const BOAT = "boat-antigravity-accounts-unknown-model";
 const FILES = "gr-lead-files-migration-0024";
 const NOTE = "Not fixed on the spot (owner-gate): needs a login that the Boat sandbox does not have";
@@ -26,7 +26,7 @@ function gateMenu(card: string, note = NOTE): AskQuestion {
 function answered(q: AskQuestion, card?: string) {
   const s = new AskStore();
   const set = s.create(CHIEF, [q], 1000);
-  s.recordMessage(set.setId, 0, "1450000000025165824");
+  s.recordMessage(set.setId, 0, "1450000000041943040");
   if (card) s.setCard(set.setId, card);
   expect(s.answer(AskStore.customId(set.setId, 0), ["0"], 2000)).not.toBe("unknown");
   return s.answeredQuestions(REASK_WINDOW_MS, 3000);

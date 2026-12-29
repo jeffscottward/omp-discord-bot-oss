@@ -141,7 +141,7 @@ RECEIPT_SLACK_S = 120  # R11: a receipt this close to the last real change still
 VERIFIED_TXT = {"live": "live run", "tests": "tests", "typecheck": "typecheck only", "none": "not verified"}  # receipt --verified
 QCACHE = os.path.join(HOME, ".cache/mc-autoclear/answers.json")
 MC = _MC_BIN
-# Owner 2026-10-31 (msg 1450000000318767104, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
+# Owner 2026-10-31 (msg 1450000000335544320, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
 # flow like every other card. MC_SKIP_AREAS (comma list) stays as an opt-in setting; default empty.
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("MC_SKIP_AREAS") or "").split(",") if x.strip()}
 HOLD = os.path.join(HERE, "hold.json")  # owner holds: {"cards": {"<id>": "<reason>"}}; held cards are never auto-swept
@@ -586,12 +586,18 @@ def r20(it, acts, now=None, started_s=0.0):
     note = str(it.get("n") or "").strip()
     if not note:
         return []
-    if not mc_gates.approval_ended(it, HERE):  # an approved card that mc-autogrind holds gets one menu, whatever its note says
+    # Card gate-note-changed-after-menu: `gateAgain` = his answer on the last gate menu did not count, because the note had changed.
+    # The new note gets its menu whatever marks it has, as long as the card still names a gate.
+    again = bool(it.get("gateAgain"))
+    if again:
+        if not OWNER_GATE_NOTE.search(note) and not _has_six_gate(it, note):
+            return [("field", [iid, "gateAgain", "-"], "R20 the new note names no owner gate: nothing to ask")]
+    elif not mc_gates.approval_ended(it, HERE):  # an approved card that mc-autogrind holds gets one menu, whatever its note says
         if not OWNER_GATE_NOTE.search(note) or OWNER_GATE_CLEARED.search(note) or not _has_six_gate(it, note):
             return []
         if mc_gates.AUTO_APPROVED_MARK in note and not mc_gates.new_gate_question(it):
             return []
-    if mc_gates.OWNER_ANSWERED.search(note):  # the bot keeps the old text behind his answer: never ask or approve it again
+    if not again and mc_gates.OWNER_ANSWERED.search(note):  # the bot keeps the old text behind his answer: never ask or approve it again
         return []
     # He parked a card that was in backlog already: only `mc set backlog` writes parkedBy (card menu-park-answer-times).
     if s == "backlog" and not it.get("parkedBy") and mc_gates.parked_on_a_menu(it):
@@ -616,10 +622,17 @@ def r20(it, acts, now=None, started_s=0.0):
     if here not in sys.path:
         sys.path.insert(0, here)
     import mc_decisions
-    bullet = mc_decisions.whole_note(note, iid, version=True) + " → " + mc_decisions.CARD_GATE_QUESTION
+    # Without tool text: it comes and goes while the menu is open (card gate-note-changed-after-menu). After an automatic approval
+    # the question says so: with the same text it would get that approval again.
+    # `gateRefused` = how many of his answers did not count: with the text of such a menu the question would get that answer.
+    ended = " (the automatic approval ended)" if mc_gates.AUTO_APPROVED_MARK in note or it.get("autoApproved") else ""
+    ended += f" (asked again {it['gateRefused']})" if it.get("gateRefused") else ""
+    bullet = mc_decisions.whole_note(mc_gates.own_text(note) or note, iid, version=True) + ended + " → " + mc_decisions.CARD_GATE_QUESTION
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001224736768): options name the card's own choices, else
+    if again or mc_gates.approved_note_changed(it) or any(mc_gates.note_changed(q, iid, note) for q in mc_gates.gate_questions(it, answered=True).values()):
+        head += " The card note changed after the earlier answer, so this is a new question."
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001241513984): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     block = mc_gates.card_approval_block(it, HERE)
@@ -1300,6 +1313,8 @@ def _decide(it, ctx):
         ans = ctx["answer"](it["q"])
         if ans:
             n, opt = ans
+            if mc_gates.answer_is_stale(it, it["q"], opt):  # card gate-note-changed-after-menu: the note stays, R20 asks again
+                return acts + [("gate-answer", [iid, it["q"], opt], "R2 the note changed after its menu: the answer does not count")]
             acts.append(("q", [iid, "-"], f"R2 owner answered {n}"))
             if s in ("waiting", "open", "blocked"):  # blocked too: else R16 re-lists it via src (blocked-question-surfacing)
                 if can_run:
@@ -1325,7 +1340,8 @@ def _decide(it, ctx):
     # R3
     # waiting = an owner action: a working job does not complete it; partial and planned cards with a live working job
     # promote to running so no genuinely working job sits in Queued (card fix-queued-already-running-limbo).
-    if s in ("partial", "planned") and can_run and ctx["jobs_ok"] and not receipt_current(it) and not stopped:
+    if s in ("partial", "planned") and can_run and ctx["jobs_ok"] and not receipt_current(it) and not stopped \
+            and not (it.get("gateAgain") and r20(it, [])):  # his answer did not count: the new menu goes first, a started card loses it
         base = re.sub(WORKING, "", MARKS.sub("", note).strip())
         lead = f"working: {js['live'][0]}."
         return acts + jobfield + [("set", [iid, "running", f"{lead} {base}".strip()[:600]], "R3 job working")]
@@ -1709,7 +1725,7 @@ def main(dry):
             elif cmd == "field" and r.returncode == 0 and len(args) >= 3 and args[1] == "job":
                 cur_job = "" if args[2] == "-" else str(args[2]).strip()
             with open(LOG, "a") as f:
-                f.write(line + ("" if r.returncode == 0 else f"  FAILED: {r.stderr.strip()[:200]}") + "\n")
+                f.write(line + ("" if r.returncode == 0 or cmd == "gate-answer" and r.returncode == 5 else f"  FAILED: {r.stderr.strip()[:200]}") + "\n")
             if r.returncode != 0 and (why.startswith("R11") or why.startswith(("R15 retarget", "R15 planned")) or cmd == "set"):
                 break  # do not run destructive follow-ups (q/job/action strip, receipt mark) after a failed state change
     if not dry and ctx.get("live_ids") is not None:
@@ -1888,6 +1904,8 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
         # Owner 2026-10-31 (card no-reask-answered): the bot posts no menu for a question the owner already answered.
         # The card then follows the earlier answer (partial) instead of waiting in Needs you again.
         already = [a for a in (res.get("alreadyAnswered") or []) if isinstance(a, dict)]
+        if not menus and it.get("gateAgain"):  # no new menu comes: the card follows what the bot says below. A new link ends the field in mc.
+            (run or (lambda argv: subprocess.run([MC, *argv], env={**os.environ, "MC_AUTO": "R20 asked again"}, capture_output=True, text=True)))(["field", iid, "gateAgain", "-"])
         if already and not menus:
             def _fmt_ans(v):
                 if isinstance(v, list):
@@ -1933,7 +1951,8 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
         end()
         DECISION_STATE[0] = "partial"
         return True, ""
-    for argv in (["q", iid, url, *park], ["set", iid, "waiting", note if menu.get("gate") else _fit(note), "--action", "Answer the decision menu in Chief", *(["--from", frm] if frm else []), *park]):
+    # A gate menu writes no note: one that a job changed during the post stays, and the answer is compared with it.
+    for argv in (["q", iid, url, *park], ["set", iid, "waiting", *([] if menu.get("gate") else [_fit(note)]), "--action", "Answer the decision menu in Chief", *(["--from", frm] if frm else []), *park]):
         r = run(argv)
         if r.returncode == MOVED:
             if park and argv[0] == "set" and parked_now(iid):  # parked between the two writes: the card keeps its old link

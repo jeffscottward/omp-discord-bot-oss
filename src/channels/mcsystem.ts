@@ -15,7 +15,7 @@ const NOTES: [name: string, re: RegExp][] = [
   ["job-pick", /^→ \S+ [\w.-]+ · existing job /u],
   ["job-menu", /^\S+ [\w.-]+(?: \(routed by [^\n]*\))?: is this a follow-up to /u],
   ["question-part", /^❓ \*\*Question \d+ of \d+\*\*/u],
-  // Owner 2026-11-15 (msg 1450000000855638016): status posts do not stay in Chief either.
+  // Owner 2026-11-15 (msg 1450000000872415232): status posts do not stay in Chief either.
   ["bot-restart", /^━+\n🤖 \*\*Bot restart\*\*/u],
   ["ai-usage", /^📊 \*\*AI usage\*\*/u],
   ["reminder-set", /^⏰ \*\*Reminder set\*\*(?![\s\S]*⚠️)/u], // a reminder warning stays

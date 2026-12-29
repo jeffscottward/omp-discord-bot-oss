@@ -382,8 +382,8 @@ export class VoiceChat {
   }
 
   /** Transcribe one local Ogg Opus utterance file (a test can override). */
-  protected transcribeAudio(file: string): Promise<string> {
-    return transcribeFile(file);
+  protected transcribeAudio(file: string, waitMs?: number): Promise<string> {
+    return transcribeFile(file, waitMs);
   }
 
   protected onPacket(packet: Buffer): void {
@@ -486,7 +486,8 @@ export class VoiceChat {
     try {
       writeFileSync(file, utterance.build());
       const t0 = Date.now();
-      text = (await this.transcribeAudio(file)).trim();
+      // A barge-in holds the paused answer until its transcript is known, so it waits only shortly for a server that is down.
+      text = (await this.transcribeAudio(file, bargeEpoch === null ? undefined : 3000)).trim();
       this.dbg?.ev("transcribed", { ms: Date.now() - t0, audioMs: utterance.durationMs, chars: text.length });
       this.opts.log(`voice: heard ${utterance.durationMs} ms -> ${text ? `${text.length} chars` : "(nothing)"}`);
     } catch (e) {

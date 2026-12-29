@@ -1,6 +1,6 @@
 /**
  * Owner 2026-11-04 (card fm-asks-in-job-channels,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000465567744):
+ * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000482344960):
  * "Any questions have to be pushed over to those channels directly; Chief gets a notification with a link,
  * very terse. Never print the whole question and its context in Chief."
  *
@@ -59,7 +59,7 @@ export function needsAskLink(o: { channelId: string; chiefId: string; dm: boolea
 
 /**
  * Owner 2026-11-15 (card fm-asks-never-in-firstmate,
- * https://discord.com/channels/1450000000016777216/1450000000847249408/1450000000855638016): "I don't think that
+ * https://discord.com/channels/1450000000033554432/1450000000864026624/1450000000872415232): "I don't think that
  * there's any situation where like I say something and [Chief] and then like a question pops up in there. It
  * should be routed." A menu aimed at the Chief channel itself (not its threads) goes to the questions channel.
  * Pure.
@@ -127,7 +127,7 @@ export function jobNoticeLine(channelId: string, text: string, url: string): str
 
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000486539264): "Whenever we answer a
+ * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000503316480): "Whenever we answer a
  * question, we should delete the open question message that points to it."
  * The menu message ids a bot pointer message links to, or null when `content` is not a pointer. Pure.
  */

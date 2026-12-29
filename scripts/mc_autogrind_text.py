@@ -461,7 +461,7 @@ ARM_REF = re.compile(
     re.I,
 )
 
-# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000016777216/1450000000662700032/1450000000922746880):
+# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000033554432/1450000000679477248/1450000000939524096):
 # the skip rules judge the card's real actions, not the screen text a copy task quotes. A quoted string ("..." or “...”;
 # backticks are commands and always stay) or a wide (4+ column) markdown table row is cut from the task text before the ACTION rules run, unless it names a real engine
 # (ENGINE_ONLY), an arm script (ARM_REF) or an order action (QUOTE_KEEP): those stay, so a quoted or tabled real engine

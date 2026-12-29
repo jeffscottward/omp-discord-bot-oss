@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect, createServer } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, isBlockedAddress, isBlockedHost, startEgressProxy } from "../../src/security/egress.ts";
@@ -239,7 +239,7 @@ describe("src/voice.ts, src/stopsync.ts, src/sandbox-cli.ts, src/selftest.ts", (
     const mockSrv = createServer((s) => {
       s.on("data", (d) => {
         requests.push(d.toString());
-        s.end(JSON.stringify({ text: "hello from warm whisper" }));
+        s.end(`${JSON.stringify({ text: "hello from warm whisper" })}\n`);
       });
     });
     try {
@@ -255,15 +255,79 @@ describe("src/voice.ts, src/stopsync.ts, src/sandbox-cli.ts, src/selftest.ts", (
     }
   });
 
-  // The decoy stands in for the live server. It answers, so in a regression the child run fails on the text and does
-  // not start the `uv` fallback (a 2.5 GB environment).
+  // Card remove-whisper-backup: the server is the only engine, so a restart must not lose a voice message.
+  describe("transcribeFile without a second engine", () => {
+    const withServer = async (onConn: ((n: number, s: Socket) => void) | null, startAfterMs: number, run: () => Promise<void>) => {
+      const oldRuntimeDir = process.env.XDG_RUNTIME_DIR;
+      const runtimeDir = mkdtempSync(join(tmpdir(), "whisper-down-"));
+      let n = 0;
+      const srv = createServer((s) => s.once("data", () => onConn!(++n, s)));
+      const timer = onConn ? setTimeout(() => srv.listen(join(runtimeDir, "omp-whisper.sock")), startAfterMs) : undefined;
+      try {
+        process.env.XDG_RUNTIME_DIR = runtimeDir;
+        await run();
+        return n;
+      } finally {
+        clearTimeout(timer);
+        if (oldRuntimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
+        else process.env.XDG_RUNTIME_DIR = oldRuntimeDir;
+        srv.close();
+        rmSync(runtimeDir, { recursive: true, force: true });
+      }
+    };
+
+    test("waits for a server that starts late", async () => {
+      const n = await withServer((_, s) => s.end(`${JSON.stringify({ text: "after restart" })}\n`), 300, async () => {
+        expect(await transcribeFile("/tmp/fake.ogg", 5000)).toBe("after restart");
+      });
+      expect(n).toBe(1);
+    });
+
+    test("tries again when the server stops during the request", async () => {
+      const n = await withServer((i, s) => (i === 1 ? s.destroy() : s.end(`${JSON.stringify({ text: "second try" })}\n`)), 0, async () => {
+        expect(await transcribeFile("/tmp/fake.ogg", 5000)).toBe("second try");
+      });
+      expect(n).toBe(2);
+    });
+
+    test("a server that stops late in a long request still gets the full wait", async () => {
+      // Real timer: the request runs over a real socket and must take longer than the wait (100 ms).
+      const n = await withServer((i, s) => void (i === 2 ? setTimeout(() => s.destroy(), 200) : s.end(`${JSON.stringify({ text: `try ${i}` })}\n`)), 0, async () => {
+        expect(await transcribeFile("/tmp/fake.ogg", 5000)).toBe("try 1"); // the server is up now
+        expect(await transcribeFile("/tmp/fake.ogg", 100)).toBe("try 3");
+      });
+      expect(n).toBe(3);
+    });
+
+    test("tries again when the server stops in the middle of a reply", async () => {
+      const n = await withServer((i, s) => s.end(i === 1 ? '{"text": "sec' : `${JSON.stringify({ text: "second try" })}\n`), 0, async () => {
+        expect(await transcribeFile("/tmp/fake.ogg", 5000)).toBe("second try");
+      });
+      expect(n).toBe(2);
+    });
+
+    test("fails with the service name when the server stays down", async () => {
+      await withServer(null, 0, async () => {
+        await expect(transcribeFile("/tmp/fake.ogg", 50)).rejects.toThrow("omp-whisper.service");
+      });
+    });
+
+    test("an error reply fails at once and is not tried again", async () => {
+      const n = await withServer((_, s) => s.end(`${JSON.stringify({ error: "CalledProcessError" })}\n`), 0, async () => {
+        await expect(transcribeFile("/tmp/fake.ogg", 5000)).rejects.toThrow("transcription failed: CalledProcessError");
+      });
+      expect(n).toBe(1);
+    });
+  });
+
+  // The decoy stands in for the live server. It answers, so in a regression the child run fails on the text at once.
   test("the whisper mock test never touches a socket that already exists", async () => {
     const runtimeDir = mkdtempSync(join(tmpdir(), "whisper-live-"));
     const sockPath = join(runtimeDir, "omp-whisper.sock");
     let connections = 0;
     const decoy = createServer((s) => {
       connections++;
-      s.on("data", () => s.end(JSON.stringify({ text: "decoy" })));
+      s.on("data", () => s.end(`${JSON.stringify({ text: "decoy" })}\n`));
     });
     try {
       await once(decoy.listen(sockPath), "listening");

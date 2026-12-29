@@ -9,7 +9,7 @@ import { cardRows } from "../../src/board/masterqueue.ts";
 // card's blockedBy and notes that in the parent. A gate card (title "Gate: …" or field gate) keeps its links.
 const MC = join(import.meta.dir, "..", "..", "kit", "bin", "mc");
 // Card autogrind-never-park (owner 2026-12-26): a park needs the link of the owner's message.
-const OWNER = ["--owner-answer", "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001694498816"];
+const OWNER = ["--owner-answer", "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001711276032"];
 let dir = "";
 let env: Record<string, string> = {};
 
@@ -93,7 +93,7 @@ test("only the owner parks a card: mc refuses a park without his word (card auto
   env = was;
   // The bot's own auto-decision is no owner message.
   mkdirSync(join(dir, "bot"));
-  writeFileSync(join(dir, "bot", "decisions.jsonl"), JSON.stringify({ id: "x", question: "q", kind: "pick", messageId: "1450000001694498816" }) + "\n");
+  writeFileSync(join(dir, "bot", "decisions.jsonl"), JSON.stringify({ id: "x", question: "q", kind: "pick", messageId: "1450000001711276032" }) + "\n");
   env = { ...env, OMP_BOT_STATE_DIR: join(dir, "bot"), MC_BOT_STATE_DIR: join(dir, "bot") };
   expect(mc("set", "a", "backlog", ...OWNER).err).toContain("auto-decision");
   env = was;

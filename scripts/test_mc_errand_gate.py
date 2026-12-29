@@ -814,6 +814,233 @@ with open(os.path.join(d, "asks.json"), "w") as f:
 check(not approved(n=KEPT, asked=["601"]) and not approved(n=KEPT), "an unreadable answer record blocks every approval")
 os.remove(os.path.join(d, "asks.json"))
 
+# ---- Card gate-note-changed-after-menu: an answer or approval counts only for the note that the gate question showed.
+import mc_decisions  # noqa: E402
+
+WORK = "The table has old rows. Needs owner approval for the paid plan. Next step: drop the production table "
+ask = lambda n_, cid="g": f"[{cid}] {mc_decisions.whole_note(n_, cid, version=True)} → {mc_decisions.CARD_GATE_QUESTION}"
+chg = lambda old, new, cid="g": mc_gates.note_changed(ask(old, cid), cid, new)
+LEADS, CUST = WORK + "leads.", WORK + "customers."
+check(not chg(LEADS, LEADS) and not chg(LEADS, LEADS.replace(". ", ".  \n")), "the same note, also with other spaces")
+check(chg(LEADS, CUST) and chg(LEADS, LEADS + " Also drop customers.") and chg(LEADS, "Also: " + LEADS) and chg(LEADS, "Drop customers."), "another ending, start or text is a change")
+check(chg(LEADS, LEADS + " [drop customers]"), "an unknown mark in brackets is a change")
+check(not mc_gates.note_changed(ask(LEADS, "other"), "g", CUST) and not mc_gates.note_changed(f"[g] {LEADS} Which plan?", "g", CUST), "another card, or a job's own question, is not compared")
+for old, new in ((WORK + "leads", WORK + "customers"), ("The table has old rows. " * 70 + LEADS, "The table has old rows. " * 70 + CUST)):
+    check("version" in ask(old) and chg(old, new) and not chg(old, old + " [waits until 2099-01-01]"), f"a shortened question compares the version ({len(old)} characters)")
+check(mc_gates.note_changed(ask(WORK + "leads").replace(", version", ", v"), "g", WORK + "leads"), "a shortened question without a version cannot be compared: it asks again")
+AP = f"🤖 Auto-approved ({LINE}): the job does the work this card names and asks again before a gated step. "
+for tool in ("{} [⚠️ needs-owner card has no q/src link: add one with mc q / mc field src]", "{} [⚠️ waiting card has no menu: post an ask block or Approve button and set mc q]", "{} [unblocked: a, b done]", "{} [blocked by a-1, b]",
+             "{} [parked blocker removed: a-1]", "{} [waits until 2099-10-20T09:30:00-04:00]", "{} [reconcile: resume -> planned]", "{} [failed 3x: no space left]", "{} ⟨unit a.service: failed⟩", "working: w1:p1. {}",
+             "{} [dashboard: ask menu open (owner-gate)]", "{} 🧹 tab closed (🤖 drop (old), 10:11)", "{}\n📦 Discord channel deleted; saved copy: https://x.y/z", "🔓 Unblocked: a-1 done (mc-prwatch). {}", AP + "{}",
+             "↩️ owner reversed the auto-decision. Before: " + AP + "{}", "📨 answered 10:11: Approve: go ahead (owner gate: new paid costs) ⏪ before: {}", "{}\n🛡️ Armed by owner (trace page) 12-27 10:11: pre-approved for 2099-01-01 10:00. (Approved: secrets)",
+             "{}\n🛑 Disarmed by owner (trace page) 12-27 10:11: pre-approval revoked.", "{}\n✅ Owner approval secrets@1 (▶️ Start anyway)", "▶️ Started by the owner (trace page) 12-27 10:11: stop marker removed. Before: {}",
+             "{} [reconcile -> planned]", "{} [blocker done; needs check]", "{} [job stopped; no receipt; needs check]", "{} [silent 30 min; no receipt; needs check]", "{} [ci-infra s1 fixed on the base: resume, update the branch, rerun CI]",
+             "{} [waits until the\nvendor answers]", f"{{}} 🔧 Needs a check: its owner link {MENU} is no live menu, Approve or secret drop (answered, expired or a notice); it was waiting.",
+             "{} 🔧 Needs a check: it said waiting, but no surface had a live owner step for it (mc-needs-invariant).",
+             "[retry cap: waits for the fix in retry-cause-g] {}", "[Unfinished work of a killed Mac run is on the rig branch mac/g-1] {}", "[Changed rig files that a killed Mac run did not send are in /x/y.d on the rig; nothing was overwritten] {}",
+             "[A Mac job without a repo left commits on the branch mac/g of /x/y on omarchy-rig.] {}", "[Mac job moved to a/b-4: quota used up] Files that could not be pushed: /x/y.d on omarchy-mac. {}",
+             "[boat job stopped on the Antigravity quota; tab closed; restarts on the next open lane] mc-autogrind {}", "[neon job hit Antigravity disabled/ToS error; tab closed; waiting for usable provider] mc-autogrind {}", "❔ Blocker unclear: a-1 is gone. Question in the job channel. {}", "🛡️ Blockers done (a-1, b); owns open PR https://x.y/1: resumed. {}",
+             "🛡️ PR guard: https://x.y/1 is red and no job owns it; resumed (try 1). Finish it: rebase, CI green, review, merge (or close it with a reason). | {}"):
+    check(not chg(LEADS, tool.format(LEADS)) and chg(LEADS, tool.format(CUST)) and not chg(tool.format(LEADS), LEADS), f"tool text is no change and hides none: {tool[:60]}")
+for tool in ("📥 Queued by mc-spawn: stack infra is at its cap of 2 live jobs; position 1. mc-tick starts it when a slot frees (queue q1).", "⛔ mc-spawn could not start the job: no space left", "⏸️ Held by dev-freeze-gate: regular work is frozen (until Monday); mc-tick starts it when the freeze ends.",
+             "[prompt not submitted; needs check] mc-spawn: tab x (w1:p1): no reply", "📥 mc-spawn queue: the queued start failed 3 times (last exit 1; log /x); left the queue; needs check",
+             "🛡️ mc-spawn queue did not start this sweep hand-off (x): autogrind's owner/risk rule holds it: owner gate. Start it by hand (mc-spawn) only when that hold is wrong, or record the gate (mc field a risk <value>); needs check", "📨 answered 10:11; working", f"📨 already answered (Approve: go ahead (owner gate: new paid costs)): {MENU}", "",
+             "[moved from omarchy-mac, no usable model there: x. queued for the rig; this run is no autogrind try] Work so far: rig branch mac/g.1.", "⏳ CI wait: PR #12 red; the resume waits for a-1, b.",
+             "🔁 CI wait ended: PR #12 green (x). mc-spawn queues it; mc-tick starts it as soon as its stack has a free slot (the ended wait holds none).", "⏳ every Boat Claude login is used up; the lane resumes at the reset",
+             "⏳ Boat had no paid time left; the job starts again on omarchy-rig", "⏳ Boat has no paid time left; this Boat-only card starts when Boat accepts new sandboxes"):
+    check(not chg(LEADS, tool), f"a notice in place of the note: nothing to compare: {tool[:40]}")
+check(chg(LEADS, "⛔ mc-spawn could not start the job: x. Needs owner approval: drop customers"), "a gate question in an error text counts")
+LONG = "Start. " + "Move one row. " * 60 + "Needs owner approval. Then drop leads."
+for cut in ("…" + LONG[-300:], LONG[:300] + "…", LONG[-560:], LONG[:600]):
+    check(not chg(LONG, cut) and chg(LONG, cut.replace("Move one row", "Move two rows")), f"a tool cut the note: {cut[:20]}")
+check(chg(LEADS, "⏸️ Held by dev-freeze-gate: regular work is frozen (x); mc-tick starts it when the freeze ends. Drop customers."), "text behind a notice counts")
+# R20 asks with the note as it is, so its own question always fits: else each answer would ask again for ever.
+for n_ in (LEADS, AP + LEADS, AP + LONG * 3, LONG * 3 + " [waits until the\nvendor answers]", WORK + "leads", "🧾 Receipt blocked (12-11 15:49): needs owner approval for the plan. [blocked; not an owner step]",
+           "🔓 Unblocked: a-1 done (mc-prwatch). " + AP + LEADS, "[a] → b. " + LEADS):
+    for risk in ("paid-cost", "money"):
+        a = [x for x in decide({"id": "g", "s": "partial", "risk": risk, "n": n_, **({"autoApproved": LINE, "gateAsks": -1} if AP in n_ else {})}) if x[0] == "decisions"]
+        q_ = json.loads(mc_decisions.ask_text("g", json.loads(a[0][1][2])).split("```ask\n", 1)[1].rsplit("\n```", 1)[0])["questions"][0]["question"]
+        for tool in ("", " [unblocked: a done]"):
+            check(mc_gates._GATE_ASK.fullmatch(q_) and not mc_gates.note_changed(q_, "g", n_ + tool), f"R20's question fits its note {tool}: {n_[:40]}")
+        check(("(the automatic approval ended)" in q_) == (AP in n_), "after an approval the question says so")
+check(chg("Needs owner approval: do not drop customers, only drop leads.", "…drop customers"), "a part from the middle is no cut")
+check(chg(LEADS, LEADS[:60]), "a short start without the cut mark is another note")
+
+# An automatic approval: another ending before the job starts ends it. Tool text and the job's own notes do not.
+HOST = PAY + " Next step: move the job host to "
+mc("add", "av1", "backlog", "infra", "Move the job host", "--risk", "paid-cost", "--", HOST + "alpha.")
+run_r20("av1", post=bot())
+at = int(time.time() * 1000)
+log_decision("av1", question=posts[-1]["question"], at=at)
+c = card("av1")
+check(mc_gates.gate_auto_approved(c) and ag.skip_reason(c, dict(agctx)) is None and decide(c, time.time() + 600) == [], f"control: approved and started: {ag.skip_reason(c, dict(agctx))}")
+mc("set", "av1", "planned", c["n"] + " [reconcile: resume -> planned]")
+check(mc_gates.gate_auto_approved(card("av1")), "tool text keeps the approval")
+mc("set", "av1", "planned", c["n"].replace("alpha", "beta"))
+c2 = card("av1")
+check(not mc_gates.new_gate_question(c2) and not mc_gates.gate_auto_approved(c2) and ag.skip_reason(c2, dict(agctx)) is not None, f"another ending ends the approval: {c2}")
+spawned = os.path.join(d, "spawned.jsonl")
+for row, want in (({"card": "av1", "tsMs": at - 5}, False), ({"card": "av2", "tsMs": at + 5}, False), ({"card": "av1", "tsMs": at + 5}, True)):
+    with open(spawned, "w") as f:
+        f.write(json.dumps(row) + "\n")
+    check(mc_gates.gate_auto_approved(c2) == want, f"notes of a started job are its progress: {row} {want}")
+os.remove(spawned)
+n = len(posts)
+heads = []
+res, acts = run_r20("av1", post=lambda ch, text: (heads.append(text), bot(approve=False)(ch, text))[1])
+c = card("av1")
+check(len(posts) == n + 1 and c["s"] == "waiting" and c["q"] == MENU and not c.get("autoApproved") and not c.get("autostart"), f"he gets one menu: {res} {c}")
+check("beta" in posts[-1]["question"] and "The card note changed after the earlier answer" in heads[0], f"with the new note and the reason: {heads[0][:200]}")
+
+
+# His tap on an open menu whose note changed since.
+def asks_file(cid, mid, note, answer="Approve: go ahead (owner gate: new paid costs)", **kw):
+    with open(os.path.join(d, "asks.json"), "w") as f:
+        json.dump({"closed": [{"answered": True, "answerVia": "pick", "messageIds": {"0": mid}, "questions": [{"id": "d1", "question": ask(note, cid)}], "answers": {"d1": [answer]}, **kw}]}, f)
+
+
+APPROVE = "Approve: go ahead (owner gate: new paid costs)"
+Q1 = "https://discord.com/channels/1/2/701"
+
+
+def waiting(cid, note):
+    if os.path.exists(os.path.join(d, "asks.json")):
+        os.remove(os.path.join(d, "asks.json"))
+    mc("add", cid, "backlog", "infra", "Clean the table", "--risk", "paid-cost", "--", note)
+    mc("q", cid, Q1)
+    return mc("set", cid, "waiting", note, "--action", "Answer the decision menu in Chief")
+
+
+for i, (now_note, answer, stale) in enumerate(((LEADS, APPROVE, False), (LEADS + " [unblocked: a done]", APPROVE, False), (CUST, APPROVE, True), (CUST, "Other: yes, do it", True), (CUST, "", True),
+                                               (CUST, "Keep it parked", False), (CUST, "Decide later", False), (CUST, "Other: Park it", False), (CUST, "Approve, and park the other card", True),
+                                               (CUST, "Keep it parked, too expensive", False), (CUST, "Other: keep this parked for now", False), (CUST, "Park it until January", False), (CUST, "Park it, but drop the table customers", True),
+                                               (CUST, "Park it and approve the plan", True), (CUST, "Park it, proceed with the plan", True), (CUST, "Drop the production table leads", True))):
+    cid = f"tap{i}"
+    waiting(cid, LEADS)
+    asks_file(cid, "999", LEADS)  # the menu is still open for mc set
+    mc("set", cid, "waiting", now_note)
+    asks_file(cid, "701", LEADS, answer)
+    was = card(cid)
+    r = mc("gate-answer", cid, "701", *([answer] if answer else []))
+    c = card(cid)
+    if stale:
+        check(r.returncode == 5 and c["s"] == "partial" and c["n"] == now_note and not c.get("q") and not c.get("action") and "701" in c["asked"], f"changed note, {answer!r}: not counted: {r} {c}")
+    else:
+        check(r.returncode == 0 and c == was, f"{answer!r} on {now_note[-20:]!r} counts, nothing is written: {r}")
+asks_file("tap2", "701", LEADS)
+json.dump({"closed": [{**x, "questions": [{**x["questions"][0], "reversed": True}]} for x in json.load(open(os.path.join(d, "asks.json")))["closed"]]}, open(os.path.join(d, "asks2.json"), "w"))
+check(mc_gates.gate_questions(card("tap2"), d) and [os.replace(os.path.join(d, "asks2.json"), os.path.join(d, "asks.json"))] and not mc_gates.gate_questions(card("tap2"), d), "a menu that Reverse posted is not compared")
+mc("add", "run1", "backlog", "infra", "Clean the table", "--risk", "paid-cost", "--", LEADS)
+mc("field", "run1", "job", "w1:p1")
+mc("set", "run1", "running", "Exporting the rows to a file first.")
+mc("q", "run1", Q1)
+asks_file("run1", "701", LEADS)
+check(mc("gate-answer", "run1", "701", APPROVE).returncode == 0 and card("run1")["q"] == Q1 and not card("run1").get("gateRefused"), f"the notes of a running job are progress: {card('run1')}")
+check(not any(x[0] == "gate-answer" for x in mod.decide(card("run1"), {"jobs": [], "jobs_ok": False, "item_jobs": {}, "services": [], "file": lambda _: False, "holds": set(), "l_count": {},
+      "answer": lambda _: ("1", APPROVE), "unit": lambda _: None, "receipt": lambda _: None, "items": [], "now": time.time()})), "R2 does the same")
+asks_file("tap2", "701", LEADS)
+n = len(posts)
+res, acts = run_r20("tap2", post=bot(approve=False))
+check(len(posts) == n + 1 and "customers" in posts[-1]["question"] and card("tap2")["q"] == MENU, f"R20 asks again with the new note: {res} {card('tap2')}")
+r = mc("gate-answer", "tap2", "701", APPROVE)
+check(r.returncode == 5 and card("tap2")["q"] == MENU and card("tap2")["s"] == "waiting", f"a late tap on the old menu leaves the new one: {r} {card('tap2')}")
+check(mc("gate-answer", "tap2", "702", APPROVE).returncode == 0 and mc("gate-answer", "none", "701").returncode == 1, "an unknown menu is not compared; an unknown card is an error")
+
+# The two other readers of an answered menu: mc set waiting, and mc-autoclear R2 when the bot missed the tap.
+for cid, note, want in (("late1", CUST, CUST), ("late2", LEADS, None)):
+    waiting(cid, LEADS)
+    asks_file(cid, "701", LEADS)
+    r = mc("set", cid, "waiting", note)
+    c = card(cid)
+    check(c["s"] == "partial" and not c.get("q") and (c["n"] == want if want else c["n"].startswith("📨 already answered (Approve")), f"mc set waiting after the answer: {r.stderr} {c}")
+for cid, progress, args in (("late3", "Leads are archived.", [CUST]), ("late4", CUST, [])):
+    mc("add", cid, "backlog", "infra", "Clean the table", "--risk", "paid-cost", "--", LEADS)
+    mc("field", cid, "job", "w1:p1")
+    mc("set", cid, "running", progress)
+    mc("q", cid, Q1)
+    asks_file(cid, "701", LEADS)
+    r = mc("set", cid, "waiting", *args, "--action", "Answer the menu")
+    check(card(cid)["n"] == CUST and card(cid).get("gateAgain") is True, f"a running job writes the next question before the old answer is cleared: it stays: {r.stderr} {card(cid)}")
+for cid, note, stale in (("r2a", CUST, True), ("r2b", LEADS, False)):
+    asks_file(cid, "701", LEADS)
+    a = mod.decide({"id": cid, "t": "T", "s": "waiting", "q": Q1, "action": "x", "n": note}, {"jobs": [], "jobs_ok": False, "item_jobs": {}, "services": [], "file": lambda _: False, "holds": set(), "l_count": {},
+                   "answer": lambda _: ("1", APPROVE), "unit": lambda _: None, "receipt": lambda _: None, "items": [], "now": time.time()})
+    sets = [x[1] for x in a if x[0] == "set"]
+    check([list(x[:2]) for x in a] == [["gate-answer", [cid, Q1, APPROVE]]] if stale else sets[0][2].startswith("Owner answered 1: Approve") and ("q", [cid, "-"]) in [x[:2] for x in a], f"R2, changed {stale}: {a}")
+
+# After an answer that did not count, R20 asks again whatever marks the new note has. Once: the new link ends it.
+MARKED = f"🤖 Auto-approved ({LINE}): the job does the work this card names and asks again before a gated step. "
+for i, (old, new, menu) in enumerate(((MARKED + LEADS, MARKED + CUST, True), (LEADS, "Plan ready: move the job host to beta, 20 USD a month.", True), (f"📨 answered 10:11; working ⏪ before: {LEADS}", f"📨 answered 10:11; working ⏪ before: {CUST}", True),
+                                      (LEADS, CUST + " Owner approved the old plan.", True), (LEADS, "Nothing to buy any more. Read the docs.", False))):
+    for how in ("gate-answer", "set"):
+        cid = f"again{i}{how[0]}"
+        waiting(cid, old)
+        asks_file(cid, "999", old)
+        if not menu:
+            mc("field", cid, "risk", "-", MC_BY="owner")
+            json.dump({"items": [{**x, **({"risk": "code"} if x["id"] == cid else {})} for x in json.load(open(ITEMS))["items"]]}, open(ITEMS + ".t", "w"))
+            os.replace(ITEMS + ".t", ITEMS)
+        if how == "set":
+            asks_file(cid, "701", old)
+            mc("set", cid, "waiting", new)
+        else:
+            mc("set", cid, "waiting", new)
+            asks_file(cid, "701", old)
+            mc("gate-answer", cid, "701", APPROVE)
+        c = card(cid)
+        check(c["s"] == "partial" and c["n"] == new and not c.get("q") and c.get("gateAgain") is True, f"{how}: not counted: {c}")
+        n = len(posts)
+        res, acts = run_r20(cid, post=bot(approve=False))
+        c = card(cid)
+        check((len(posts) == n + 1 and c.get("q") == MENU and c["s"] == "waiting" and not c.get("gateAgain")) if menu else (acts == [] and not c.get("q")), f"{how}, asked again {menu}: {new[:60]!r}: {c}")
+        mc("q", cid, "-")
+        if menu and i in (0, 2):
+            check(run_r20(cid, post=bot(approve=False))[1] == [], f"asked once: {card(cid)}")
+# A working job does not cancel the new menu: R3 waits for it.
+live_ctx = lambda it, p="w1:p1": {"jobs": [{"pane": p}], "jobs_ok": True, "item_jobs": {}, "services": [], "file": lambda _: False, "holds": set(), "l_count": {}, "answer": lambda _: None,
+                                  "unit": lambda _: None, "receipt": lambda _: None, "items": [], "now": time.time() + 600}
+job_state, mod.job_state = mod.job_state, lambda it, ctx: {"exists": True, "live": ["w1:p1"], "recent": True, "label": "w1:p1"}
+for extra, first in (({"gateAgain": True}, "decisions"), ({}, "set"), ({"gateAgain": True, "n": "Read the docs.", "risk": "code"}, "field")):
+    a = [x for x in mod.decide({"id": "wj", "t": "T", "s": "partial", "job": "w1:p1", "risk": "paid-cost", "n": CUST, **extra}, live_ctx(None)) if x[0] in ("decisions", "set", "field")]
+    check(a and a[0][0] == first, f"working job, {extra}: {a}")
+mod.job_state = job_state
+# A refused answer never comes back: the first text again is a question of its own.
+waiting("back1", LEADS)
+mc("set", "back1", "waiting", CUST)
+asks_file("back1", "701", LEADS, "Drop the production table leads")
+mc("gate-answer", "back1", "701", "Drop the production table leads")
+mc("set", "back1", "partial", LEADS)
+n = len(posts)
+run_r20("back1", post=bot(approve=False))
+c = card("back1")
+check(len(posts) == n + 1 and posts[-1]["question"].endswith(f"(asked again 1) → {mc_decisions.CARD_GATE_QUESTION}") and posts[-1]["question"] != ask(LEADS, "back1") and c["q"] == MENU, f"A, B, A: a new menu: {posts[-1]} {c}")
+check(not mc_gates.note_changed(posts[-1]["question"], "back1", LEADS) and mc_gates.note_changed(posts[-1]["question"], "back1", CUST), "and it is compared like the first one")
+waiting("again9", LEADS)
+mc("set", "again9", "waiting", CUST)
+asks_file("again9", "701", LEADS)
+mc("gate-answer", "again9", "701", APPROVE)
+run_r20("again9", post=lambda ch, text: {"asks": [], "alreadyAnswered": [{"answer": "Approve", "url": Q1}]})
+check(card("again9")["n"].startswith("↩️ Owner already answered") and not card("again9").get("gateAgain") and run_r20("again9", post=bot())[1] == [], f"the bot knows the answer to the new text: {card('again9')}")
+
+# A job that was there before the approval goes on without a new start: its notes are progress.
+os.remove(os.path.join(d, "asks.json"))
+mc("add", "cont1", "partial", "infra", "Move the job host", "--risk", "paid-cost", "--", HOST + "alpha.")
+mc("field", "cont1", "job", "w1:p1")
+run_r20("cont1", post=bot())
+log_decision("cont1", question=posts[-1]["question"], at=int(time.time() * 1000))
+check(mc("set", "cont1", "running").returncode == 0 and mc("set", "cont1", "partial", "Host alpha is ready. Next: update the docs.").returncode == 0, "the job goes on")
+check(mc_gates.gate_auto_approved(card("cont1")) and decide(card("cont1"), time.time() + 600) == [], f"its progress ends no approval: {card('cont1')}")
+mc("field", "cont1", "autoApproved", "ended")
+check(not card("cont1").get("gateRan"), "the field goes with the approval")
+# A tool cut a note whose question was shortened (no period at its end).
+NOEND = "Move the rows. " * 20 + "Needs owner approval. Next step: move the job host to alpha"
+check(not chg(NOEND, "Move the rows. " * 15 + "… [unblocked: a done]") and chg(NOEND, "Move the rows. " * 15 + "Drop them. …") and chg(NOEND, NOEND.replace("alpha", "beta")), "a cut to a sentence that the shortened menu shows")
+
+# A note that a job changes while R20 posts stays, so the tap on that menu is compared with it.
+mc("add", "race1", "backlog", "infra", "Clean the table", "--risk", "paid-cost", "--", LEADS)
+run_r20("race1", post=lambda ch, text: (mc("set", "race1", "backlog", CUST), bot(approve=False)(ch, text))[1])
+check(card("race1")["s"] == "waiting" and card("race1")["n"] == CUST, f"R20 writes no old note: {card('race1')}")
+
 if fails:
     sys.exit(f"{len(fails)} failed: {fails}")
 print("all ok")

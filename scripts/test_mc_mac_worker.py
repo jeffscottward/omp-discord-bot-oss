@@ -566,6 +566,23 @@ class MacWorkerStops(unittest.TestCase):
         self.assertTrue(got.endswith("false\n"), got)
         self.assertIn("--head ws/job --base main", self.calls[0]["prompt"])
 
+    def test_a_job_cannot_change_the_login_of_the_rig(self):
+        """2026-12-28: a test here ran `gh auth logout` with its own HOME; it logged the rig out of GitHub."""
+        self.write("home/.local/bin/gh", "#!/bin/sh\necho \"ran: gh $*\"\n")
+        os.chmod(self.p("home", ".local", "bin", "gh"), 0o755)
+        self.git("remote", "add", "origin", "https://github.com/own/thing.git")
+        self.run_worker({"*": {"receipt": True, "run": [
+            ["gh", "auth", "logout", "-h", "github.com"], ["env", "HOME=/tmp/none", "bash", "-c", "gh auth logout"],
+            ["rig", "gh", "auth", "token"], ["rig", "env", "A=b", "gh", "auth", "login"],
+            ["rig", "bash", "-c", "true; gh auth switch"], ["rig", "glab", "auth", "logout"],
+            ["gh", "auth", "status", "--show-token"], ["gh", "auth", "status"], ["gh", "pr", "create", "--title", "stop gh auth logout"],
+            ["rig", "echo", "gh auth logout"]]}})
+        with open(self.p("plan.json.run"), encoding="utf-8") as f:
+            got = f.read()
+        self.assertEqual(got.count("refused"), 7, got)
+        self.assertEqual([x for x in got.splitlines() if x.startswith("ran:")],
+                         ["ran: gh auth status", "ran: gh pr create --title stop gh auth logout"], got)
+
     def test_publish_pushes_the_branch_and_runs_the_hook_on_its_files(self):
         self.write("rig/x", "")
         os.makedirs(self.p("rig", ".githooks"))

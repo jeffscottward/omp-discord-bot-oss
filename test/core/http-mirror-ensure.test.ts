@@ -17,7 +17,7 @@ describe("POST /mirror/ensure", () => {
         post: async () => undefined,
         mirrorEnsure: async (pane): Promise<MirrorEnsureResult> => {
           calls.push(pane);
-          return { ok: true, channelId: "1450000000994050048", threadOnly: false, synced: true, pausedUntil: 0 };
+          return { ok: true, channelId: "1450000001010827264", threadOnly: false, synced: true, pausedUntil: 0 };
         },
       },
       0,
@@ -43,7 +43,7 @@ describe("POST /mirror/ensure", () => {
       expect(ok.status).toBe(200);
       expect(await ok.json()).toEqual({
         ok: true,
-        channelId: "1450000000994050048",
+        channelId: "1450000001010827264",
         threadOnly: false,
         synced: true,
         pausedUntil: 0,

@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { formatResolvedPointer, pointerIsStale, pointerTargets } from "../../src/ask/asklink.ts";
 
 test("formatResolvedPointer: transforms open question pointer for answered and closed", () => {
-  const line = "❓ Open question in <#1450000000247463936>: Approve PR #568 → https://discord.com/channels/1450000000016777216/1450000000247463936/1450000001363148800";
+  const line = "❓ Open question in <#1450000000264241152>: Approve PR #568 → https://discord.com/channels/1450000000033554432/1450000000264241152/1450000001379926016";
   const answered = formatResolvedPointer(line, "answered");
-  expect(answered).toBe("✅ Answered in <#1450000000247463936>: Approve PR #568 → https://discord.com/channels/1450000000016777216/1450000000247463936/1450000001363148800");
+  expect(answered).toBe("✅ Answered in <#1450000000264241152>: Approve PR #568 → https://discord.com/channels/1450000000033554432/1450000000264241152/1450000001379926016");
   const closed = formatResolvedPointer(line, "closed");
-  expect(closed).toBe("✅ Closed in <#1450000000247463936>: Approve PR #568 → https://discord.com/channels/1450000000016777216/1450000000247463936/1450000001363148800");
+  expect(closed).toBe("✅ Closed in <#1450000000264241152>: Approve PR #568 → https://discord.com/channels/1450000000033554432/1450000000264241152/1450000001379926016");
 });
 
 test("formatResolvedPointer: transforms still waiting pointer and is idempotent", () => {

@@ -189,15 +189,20 @@ def _spawn_row(pane: str, card: str, wait_s: float = 30) -> dict:
 MOVED_OK = (0, 3, 6, 7)  # mc-spawn: started, card closed, queued, another live job of the card
 
 
-def _leave_boat_no_claude_login(args: argparse.Namespace, why: str) -> int:
+def _leave_boat_no_claude_login(args: argparse.Namespace, why: str, err: Exception | None = None) -> int:
     """Card boat-claude-login-zero-credentials: Boat has no working Claude login, which is no fault of the job. Record
     the login failure (new Claude jobs then leave Boat), report the cause once, and start this job again on the rig (a
     boat-only job goes to the mc-spawn queue and waits for Boat). No failed receipt. The ledger row comes first: it tells mc-spawn that
     this pane is no live job any more and tells autogrind that this start is no try."""
     now = int(time.time() * 1000)
-    if mc_boat.mark_boat_login_failed(why, now):
+    # A login without access to this one model still runs other Claude models: _leave_boat_at_start told the owner.
+    if isinstance(err, mc_boat.ClaudeModelRefusedError):  # the other login is used up, busy or broken: no more tries now
+        if mc_boat.mark_claude_model_refused("*", args.model, now):
+            _alert(f"No Claude sign-in of Boat can run `{args.model}` now, so jobs with this model run on omarchy-rig or the Mac "
+                   f"and Boat-only jobs wait. Cause: {mc_boat.redact(why)[:300]}")
+    if not mc_boat.boat_claude_model_down(args.model, now) and mc_boat.mark_boat_login_failed(why, now):
         _alert("Boat has no working Claude sign-in, so Claude jobs run on the rig until you sign in again. The sign-in "
-               f"request is in <#1450000001073741824>. Cause: {mc_boat.redact(why)[:200]}")
+               f"request is in <#1450000001090519040>. Cause: {mc_boat.redact(why)[:200]}")
     print(f"[mc-boat-worker] no Claude login on Boat ({mc_boat.redact(why)[:200]}); starting the job again elsewhere",
           file=sys.stderr, flush=True)
     _record(args.ledger, {"tsMs": now, "event": mc_boat.LOGIN_MOVED, "card": args.card or None, "pane": args.pane or None})
@@ -240,6 +245,64 @@ def _leave_boat_no_paid_time(args: argparse.Namespace, billing: dict | None, why
             _alert(f"The Boat-only job {args.card} left Boat (no paid time left) and its card could not go back to planned.")
         return mc_boat_gitlab.FALLBACK_EXIT
     return _start_again(args, mc_boat.BILLING_RIG_NEED)
+
+
+def _count_start_failure(args: argparse.Namespace, cause: str, now: int) -> None:
+    """Three moved starts in a row are a fault of Boat: tell the owner, because no failed receipt shows it. Claude jobs then
+    skip Boat for an hour. Antigravity has no such switch in live runs (MC_BOAT_AUTO_OFF): each job goes on after its move."""
+    claude, path = mc_boat.is_claude_model(args.model), mc_boat.start_moved_state(args.model)
+    n = mc_boat.record_fast_fail(True, path, now_ms=now)
+    if n < mc_boat.FAST_FAIL_LIMIT:
+        return
+    mc_boat.record_fast_fail(False, path, now_ms=now, reset=True)
+    if claude:
+        if not mc_boat.mark_boat_login_failed(f"login: {n} Claude starts in a row failed on Boat: {cause}", now):
+            return
+        end = f"Claude jobs run on omarchy-rig or the Mac for {mc_boat.CLAUDE_PAUSE_MIN} min."
+    else:
+        closed = mc_boat.write_auto_boat_off(mc_boat.AUTO_FASTFAIL_TOKEN, now + mc_boat.FAST_FAIL_PAUSE_MIN * 60_000, cause)
+        end = f"Boat is closed for {mc_boat.FAST_FAIL_PAUSE_MIN} min." if closed else "They started again on omarchy-rig or the Mac."
+    _alert(f"{n} {'Claude' if claude else 'Antigravity'} jobs in a row ended at their start on Boat. {end} Last cause: {cause[:200]}")
+
+
+def _leave_boat_at_start(args: argparse.Namespace, elapsed: float, output: str, sandbox_id: str, branch: str,
+                         stop) -> int | None:
+    """Card boat-exit-at-start-1228: OMP ended with an error seconds after its start and no work exists. That is a fault of
+    Boat or of its Claude login, so the job starts again on the rig and gets no failed receipt. None = not such a case, the
+    caller files the receipt. A usage limit keeps its lane pause and receipt: another machine does not end it. `stop` runs
+    before the new start, because after a lost connection OMP can still run in the sandbox; it says if the stop worked."""
+    now = int(time.time() * 1000)
+    refused = mc_boat.claude_model_refused(elapsed, output, args.model)
+    if refused and mc_boat.mark_claude_model_refused(mc_boat.claude_sandbox_account(sandbox_id, args.ledger), args.model, now):
+        none_left = mc_boat.boat_claude_model_down(args.model, now)
+        _alert(f"A Claude sign-in of Boat has no access to `{args.model}` (the API answers 404). "
+               + ("Jobs with this model run on omarchy-rig or the Mac. To use Boat for them, sign in to Boat with a Claude "
+                  "account that has this model. Boat-only jobs wait." if none_left else "The next start looks for another sign-in."))
+    kind, cause = mc_boat.classify_no_receipt(elapsed, output)
+    limit = mc_boat.is_claude_model(args.model) and mc_boat.classify_claude_quota(elapsed, output)
+    if kind != "fast" or limit or not args.pane:  # no pane: mc-spawn did not start this job and cannot start it again
+        return None
+    boat_only = _card_boat_only(args.card, args.boat_only)
+    if not refused and boat_only:
+        return None  # it would come straight back to Boat
+    if args.card and _card_stopped(args.card):
+        return None
+    if not stop("start-failed"):
+        _alert(f"Boat sandbox {sandbox_id} of {args.card or args.name} did not stop, so the job does not start again (it could "
+               f"run twice). Stop it with `boat stop {sandbox_id}`, then start the job again.")
+        return None
+    if not refused:
+        _count_start_failure(args, cause, now)
+    print(f"[mc-boat-worker] {mc_boat.redact(cause)}; starting the job again elsewhere", file=sys.stderr, flush=True)
+    _record(args.ledger, {"tsMs": now, "event": mc_boat.START_MOVED, "card": args.card or None, "pane": args.pane,
+                          "sandbox": sandbox_id, "why": cause[:300]})
+    if args.card:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):  # a slow tracker must not stop the restart
+            _mc("status", args.card, (f"Continue from origin/{branch} if it exists. " if branch else "")
+                + f"Boat {sandbox_id}: {cause}"[:400])
+    _post_discord(f"↪️ **Boat could not run this job** (`{sandbox_id}`, card `{args.card or args.name}`): starts "
+                  f"again {'on Boat when a sign-in there has the model' if boat_only else 'on another machine'}.\n- Cause: {cause}", stack=args.stack, pane=args.pane, card=args.card)
+    return _start_again(args, "Boat fallback: the job ended at its start on Boat")
 
 
 def _start_again(args: argparse.Namespace, rig_need: str) -> int:
@@ -1604,7 +1667,7 @@ def main(argv: list[str] | None = None) -> int:
         return mc_boat_gitlab.FALLBACK_EXIT
 
     if mc_boat.is_claude_model(args.model):
-        down = mc_boat.boat_claude_login_down()
+        down = mc_boat.boat_claude_login_down(model=args.model)
         if down:
             return _leave_boat_no_claude_login(args, down)
         busy = mc_boat.claude_refresh_blocked(args.ttl, ledger=args.ledger)
@@ -1717,19 +1780,26 @@ def main(argv: list[str] | None = None) -> int:
             return None
         return mc_boat.stopped_for_billing(sandbox_id, args.boat_bin)
 
-    def stop_sandbox(reason: str) -> None:
+    def stop_sandbox(reason: str) -> bool:
+        """Stop the sandbox once. True when Boat confirmed the stop of this call."""
         nonlocal stopped
         hb_stop.set()
         if stopped or args.no_stop:
-            return
-        stopped = True
+            return False
         print(f"\n[mc-boat-worker] stopping sandbox {sandbox_id} ({reason})...", flush=True)
         stop_rc = -1
         try:
-            r = subprocess.run([args.boat_bin, "stop", sandbox_id], capture_output=True, text=True, timeout=60)
-            stop_rc = r.returncode
-        except (subprocess.SubprocessError, OSError) as se:
-            print(f"[mc-boat-worker] WARN: boat stop failed for {sandbox_id}: {se}", file=sys.stderr, flush=True)
+            for _ in range(2):  # one more try: a sandbox that goes on costs paid time and can still work on the card
+                try:
+                    stop_rc = subprocess.run([args.boat_bin, "stop", sandbox_id], capture_output=True, text=True, timeout=60).returncode
+                except (subprocess.SubprocessError, OSError) as se:
+                    print(f"[mc-boat-worker] WARN: boat stop failed for {sandbox_id}: {se}", file=sys.stderr, flush=True)
+                if stop_rc == 0:
+                    break
+            if stop_rc != 0:  # a stop that timed out can have worked
+                state = mc_boat.boat_sandbox_state(sandbox_id, args.boat_bin)
+                stop_rc = 0 if state and state not in mc_boat.BOAT_LIVE_STATES else stop_rc
+            stopped = True  # not before: a signal during the stop leaves the rest to the `finally` of main
         finally:
             _record(
                 args.ledger,
@@ -1741,6 +1811,7 @@ def main(argv: list[str] | None = None) -> int:
                     "rc": stop_rc,
                 },
             )
+        return stop_rc == 0
 
     def _on_signal(signum, _frame):
         nonlocal stop_reason
@@ -1785,7 +1856,7 @@ def main(argv: list[str] | None = None) -> int:
                     return rc
                 except mc_boat.ClaudeLoginError as e:
                     stop_reason = "claude-login"
-                    rc = _leave_boat_no_claude_login(args, f"login: {e}")
+                    rc = _leave_boat_no_claude_login(args, f"login: {e}", e)
                     return rc
                 except (RuntimeError, subprocess.SubprocessError, OSError) as e:
                     now = int(time.time() * 1000)
@@ -1821,7 +1892,7 @@ def main(argv: list[str] | None = None) -> int:
                     return rc
                 except mc_boat.ClaudeLoginError as e:
                     stop_reason = "claude-login"
-                    rc = _leave_boat_no_claude_login(args, f"login: {e}")
+                    rc = _leave_boat_no_claude_login(args, f"login: {e}", e)
                     return rc
                 except (RuntimeError, subprocess.SubprocessError, OSError) as e:  # review: a broken login pauses the lane once instead of failing card after card
                     now = int(time.time() * 1000)
@@ -2054,7 +2125,7 @@ def main(argv: list[str] | None = None) -> int:
         # Before the MR step: a push finished here is what the MR opens from. No receipt, `done` and "waiting on CI" all
         # mean that the agent wanted its commits on origin. Any other failed/blocked receipt is its decision to stop, so
         # the commits are only named, not pushed.
-        push_note, push_state = "", ""
+        push_note, push_state, push_rows = "", "", []
         if repo_slug and not is_research:
             agent_rec = bridge_receipt or receipt or {}
             agent_status = str(agent_rec.get("status") or "").lower()
@@ -2087,6 +2158,16 @@ def main(argv: list[str] | None = None) -> int:
                 elif args.card and not bridge_receipt.get("linked"):  # a new receipt would drop an owner question or wait
                     ev = str(bridge_receipt.get("evidence") or "")
                     _file_receipt(args.card, agent_status, named, "--no-time-gate", *(["--evidence", ev] if ev else []))
+        # Commits, changed files, a push to the rig GitLab or an unknown push state: the job did work, so the receipt below
+        # says where it is.
+        worked = push_state not in ("", "clean") or any(row["dirty"] != "0" for row in push_rows) \
+            or bool(gl_session is not None and gl_session.write_observed)
+        if bridge_receipt is None and receipt is None and rc != 0 and not worked:
+            _end_reports()
+            moved = _leave_boat_at_start(args, elapsed, output, sandbox_id, active_branch, stop_sandbox)
+            if moved is not None:
+                rc = moved
+                return rc
         opened_mr = None
         _existing_l_loaded = False
         _existing_l_val: str | None = ""
@@ -2278,6 +2359,8 @@ def main(argv: list[str] | None = None) -> int:
             _guard_fast_fail(elapsed, output, sandbox_id, args.card or args.name, args.model, ledger=args.ledger)
         else:
             mc_boat.record_fast_fail(False, now_ms=int(time.time() * 1000))
+        if effective_receipt is not None or elapsed >= mc_boat.FAST_EXIT_S:
+            mc_boat.record_fast_fail(False, mc_boat.start_moved_state(args.model))  # this start worked
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)

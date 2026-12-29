@@ -5,7 +5,7 @@
 ## Summary
 
 - **Source modules:** 243
-- **Internal dependency edges:** 728
+- **Internal dependency edges:** 730
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,9 +13,9 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10761 |
-| `src/ask` | 25 | 8033 |
-| `src/board` | 27 | 10170 |
+| `src` | 5 | 10763 |
+| `src/ask` | 25 | 8035 |
+| `src/board` | 27 | 10245 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
 | `src/format` | 19 | 5477 |
@@ -30,7 +30,7 @@
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2625 |
 | `src/skilleval` | 8 | 3625 |
-| `src/voice` | 11 | 2115 |
+| `src/voice` | 11 | 2122 |
 
 ## Circular Dependencies
 
@@ -46,13 +46,13 @@ None (0 strongly connected components of size > 1).
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/router/router.ts` | 16 | 5 | 917 |
+| `src/board/needsyou.ts` | 13 | 9 | 1032 |
 | `src/core/redact.ts` | 13 | 1 | 872 |
-| `src/board/needsyou.ts` | 12 | 9 | 1032 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 317 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
 | `src/core/chief.ts` | 10 | 0 | 27 |
 | `src/ask/reask.ts` | 9 | 1 | 463 |
-| `src/board/queued.ts` | 9 | 5 | 837 |
+| `src/board/queued.ts` | 9 | 7 | 912 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/ask/buttonjanitor.ts` | 8 | 2 | 388 |
 
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9270 |
+| `src/main.ts` | 149 | 0 | 9272 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 15 | 3 | 750 |
@@ -73,14 +73,14 @@ None (0 strongly connected components of size > 1).
 | `src/main/board-helpers.ts` | 10 | 2 | 390 |
 | `src/main/owner-questions.ts` | 10 | 1 | 331 |
 | `src/router/stackroute.ts` | 10 | 1 | 558 |
-| `src/board/needsyou.ts` | 9 | 12 | 1032 |
+| `src/board/needsyou.ts` | 9 | 13 | 1032 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 
 ## Largest Modules (> 500 Lines)
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9270 |
+| `src/main.ts` | 9272 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1438 |
@@ -93,12 +93,12 @@ None (0 strongly connected components of size > 1).
 | `src/board/ownerprompts.ts` | 960 |
 | `src/router/fastroute.ts` | 931 |
 | `src/router/router.ts` | 917 |
+| `src/board/queued.ts` | 912 |
 | `src/jobs/sessioncmds.ts` | 897 |
 | `src/core/redact.ts` | 872 |
 | `src/machines/registry.ts` | 871 |
-| `src/voice/voicechat.ts` | 868 |
+| `src/voice/voicechat.ts` | 869 |
 | `src/ask/answershadow.ts` | 861 |
-| `src/board/queued.ts` | 837 |
 | `src/core/turbo-log.ts` | 825 |
 | `src/board/masterqueue-render.ts` | 822 |
 | `src/ops/tailscale-serve.ts` | 808 |
@@ -133,7 +133,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 95 (81322 lines)
+- **Python modules (deduped):** 95 (81813 lines)
 - **Internal import edges:** 268 (200 top-level, 68 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
@@ -150,18 +150,18 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/mc_boat.py` | 5808 |
+| `scripts/mc_boat.py` | 5922 |
 | `scripts/mc_isolate.py` | 3859 |
 | `scripts/mc_host_gate.py` | 3317 |
-| `kit/bin/mc` | 3235 |
-| `scripts/mc-boat-worker` | 2311 |
-| `scripts/mc_missing_repo.py` | 2292 |
+| `kit/bin/mc` | 3272 |
+| `scripts/mc-boat-worker` | 2394 |
+| `scripts/mc_missing_repo.py` | 2295 |
 | `scripts/mc_push_broker.py` | 2187 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `kit/bin/mc-autoclear` | 2037 |
+| `kit/bin/mc-autoclear` | 2056 |
 | `scripts/mc-unblock` | 1941 |
 | `scripts/mc-harness-evals` | 1809 |
+| `scripts/mc_gates.py` | 1801 |
 | `scripts/mc_autogrind_text.py` | 1783 |
 | `kit/bin/mc_prguard.py` | 1782 |
-| `scripts/mc_gates.py` | 1648 |
-| `scripts/mc_outcomes.py` | 1568 |
+| `scripts/mc_autogrind_repo.py` | 1571 |

@@ -23,7 +23,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { createActor } from "xstate";
 import { MC_DIR } from "../config.ts";
+import { isCardGateQuestion, leadCardId } from "../ask/card-gate.ts";
 import { isUndatedGate, untilHolds } from "./blockers.ts";
+import { readAskSets } from "./needsyou.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import { cardLifecycleMachine, computeNeedsYouGroup, type CardStatus, type NeedsYouGroup } from "../machines/card-lifecycle.machine.ts";
 import { readReceipts } from "./masterqueue.ts";
@@ -91,6 +93,8 @@ export const CANCEL_FROM = "waiting,open,blocked,partial";
 export const CANCEL_NOTE = "🚫 question cancelled by owner";
 /** mc exit code for a refused compare-and-set (kit/bin/mc MOVED). */
 const MC_MOVED = 3;
+/** mc gate-answer: the card note is not the one that the owner-gate menu showed (kit/bin/mc STALE_ANSWER). */
+const MC_STALE_ANSWER = 5;
 const CANCEL_STATES: Record<string, true> = { waiting: true, open: true, blocked: true, partial: true };
 
 export interface ResponseRefs {
@@ -245,6 +249,8 @@ export interface MarkOptions {
   expand?: boolean;
   /** The owner asked back (noreask-clarify): a card blocked on the menu keeps q and its ⛔ row. */
   askedBack?: boolean;
+  /** Card gate-note-changed-after-menu: the owner's reply asks back or puts the question off (leavesOpen), so an unanswered owner-gate menu is not compared. */
+  noAnswer?: boolean;
   /** receipts/ dir (blocked cards); default MC_DIR/receipts. */
   receipts?: string;
   /** Short answer text per menu message id; a matched card with that q gets "📨 answered: <answer>" and its q cleared. */
@@ -338,6 +344,29 @@ export function originalLinks(items: Card[], fold: FoldState): Card[] {
 let foldSource: () => FoldState = noFolds;
 export function setFoldSource(fn: () => FoldState): void {
   foldSource = fn;
+}
+/** Card gate-note-changed-after-menu: message id -> card of the owner-gate menus of mc-autoclear R20 (one question that names its card). */
+export function gateMenus(file: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of [...readAskSets(file), ...readAskSets(file, true)]) {
+    const q = s.questions[0]?.question ?? "";
+    const card = leadCardId(q);
+    if (s.questions.length !== 1 || !card || !isCardGateQuestion(q)) continue;
+    for (const id of [...Object.values(s.messageIds ?? {}), ...((s as { partIds?: string[] }).partIds ?? [])]) out.set(id, card);
+  }
+  return out;
+}
+let gateMenuSource: () => Map<string, string> = () => new Map();
+export function setGateMenuSource(fn: () => Map<string, string>): void {
+  gateMenuSource = fn;
+}
+/** Menu message id -> card whose note changed after that menu, so the owner's answer on it was not used. Kept for the agent turn. */
+const staleAnswers = new Map<string, string>();
+/** Text for the agent turn of an answer on these menus: the cards it does not count for. "" when it counts. Call it after markQueued. */
+export function staleAnswerNotice(menuIds: (string | null | undefined)[]): string {
+  const cards = [...new Set(menuIds.flatMap((m) => (m && staleAnswers.get(m)) || []))];
+  return cards.map((id) => `\n\n⚠️ The note of card ${id} changed after this menu was posted, so the owner's answer does not count for it. Do not start, approve or release the card on this answer. ` +
+    "The bot asks again when the new note still names an owner gate. When the owner typed an instruction, compare it with the note as it is now before you follow it.").join("");
 }
 /** Card ux-answer-moves-card: menu message ids of open, unanswered questions (needsyou.ts openMenuMsgIds). */
 let openMenuSource: () => Set<string> = () => new Set();
@@ -586,6 +615,51 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
   return cleared;
 }
 
+/**
+ * Card gate-note-changed-after-menu: the cards whose owner-gate menu is one of these messages and showed another note than the
+ * card has now. The answer does not count for them. mc compares under its lock, takes the link and the step off the card and keeps
+ * the note, so R20 asks again. In any state but running and done: there the note is the job's own progress.
+ * One menu decides per card: the kept one before the duplicates that were closed in favor of it (`fold.dead`), because a
+ * duplicate can show an older note than the menu that the owner answered.
+ */
+async function staleGateAnswers(items: Card[], messageIds: string[], answers: Map<string, string>, fold: FoldState, o: MarkOptions, log: (s: string) => void, hub: TurboLogHub): Promise<Set<string>> {
+  const stale = new Set<string>();
+  let menus = new Map<string, string>();
+  try { menus = gateMenuSource(); } catch (e) { turboWarn({ file: FILE, line: 550, fn: "staleGateAnswers", label: "queued-gate-menus-failed" }, "error", e, undefined, hub); log(`queued: owner-gate menus not read, notes not compared: ${errText(e)}`); }
+  const { MC_AUTO: _auto, ...base } = process.env;
+  // Not ANSWER_BY: lastWrite skips those writes, and the repair would then use the refused answer after all.
+  const compare = (id: string, mid: string) => run(o.mc ?? MC_BIN, ["gate-answer", id, mid, answers.get(mid) ?? ""], { env: { ...base, MC_BY: "bot:note-changed" }, timeout: 10_000 });
+  const compared = new Set<string>();
+  for (const mid of [...messageIds.filter((m) => !fold.dead.has(m)), ...messageIds.filter((m) => fold.dead.has(m))]) {
+    const id = menus.get(mid);
+    const c = id ? items.find((x) => x.id === id) : undefined;
+    if (o.noAnswer && !answers.has(mid)) continue; // the menu stays open for his answer
+    // No q: the card went on after an earlier answer, and this is a word about it (a reply to the old menu).
+    if (!id || !c?.q || compared.has(id) || c.s === "running" || c.s === "done" || (o.only && !o.only.has(id))) continue;
+    compared.add(id);
+    try {
+      await compare(id, mid);
+    } catch (e) {
+      const code = mcExitCode(e);
+      if (code === MC_STALE_ANSWER) {
+        stale.add(id);
+        // mc takes only the link to the menu it compared: a card that still links a duplicate gives that link up too.
+        const linked = messageIdOf(c.q);
+        if (linked && linked !== mid && fold.dead.has(linked)) await compare(id, linked).catch((x) => { if (mcExitCode(x) !== MC_STALE_ANSWER) log(`queued: link of ${id} to a closed duplicate not removed: ${errText(x).slice(0, 200)}`); });
+        fold.moved(id);
+        for (const m of messageIds) if (!menus.has(m) || menus.get(m) === id) staleAnswers.set(m, id);
+        turboLog({ file: FILE, line: 563, fn: "staleGateAnswers", cardId: id, label: "queued-note-changed" }, "answerNotCounted", { cardId: id, fromStatus: c.s }, undefined, hub);
+        log(`queued: the note of ${id} changed after its menu; the answer does not count, mc-autoclear asks again`);
+        continue;
+      }
+      const detail = errText(e).slice(0, 200);
+      turboWarn({ file: FILE, line: 568, fn: "staleGateAnswers", cardId: id, label: "queued-gate-answer-failed" }, "mcWarn", { cardId: id, step: "gate-answer", exitCode: code, detail }, undefined, hub);
+      log(`queued: note of ${id} not compared with its menu, the answer is used: ${detail}`);
+    }
+  }
+  return stale;
+}
+
 async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string[]> {
   const log = o.log ?? (() => {});
   const hub = o.hub ?? turboHub;
@@ -618,10 +692,11 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
   // Card ask-folded-card-moves-on-answer: a card that another open question waits for does not move through its link to a
   // folded duplicate either, also when the duplicate named no card.
   const held = (id: string) => !refs.itemIds.includes(id) && fold.stillAsked.has(id) && fold.answers.has(messageIdOf(byId.get(id)?.q) ?? "");
-  const ids = [...new Set([...matchCards(items, refs, blockedAt).filter((id) => !held(id)), ...bySet.keys()])].filter((id) => !o.only || o.only.has(id));
-  if (!ids.length) return [];
   let answers = o.answers;
   if (!answers) try { answers = answerSource(); } catch { answers = new Map(); }
+  const stale = o.askedBack ? new Set<string>() : await staleGateAnswers(items, refs.messageIds, answers, fold, o, log, hub);
+  const ids = [...new Set([...matchCards(items, refs, blockedAt).filter((id) => !held(id)), ...bySet.keys()])].filter((id) => !stale.has(id) && (!o.only || o.only.has(id)));
+  if (!ids.length) return [];
   const now = o.now ?? Date.now();
   // An owner response is not an mc-autoclear change, so MC_AUTO is dropped.
   const { MC_AUTO: _auto, ...base } = process.env;

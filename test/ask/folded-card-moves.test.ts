@@ -10,7 +10,7 @@ import { supersededSets } from "../../src/board/needsyou.ts";
 import { OwnerQuestions } from "../../src/main/owner-questions.ts";
 
 const T = Date.now() - 100_000;
-const X = "1450000000620756992", B = "1450000000624951296", C = "1450000000629145600", Y = "1450000000633339904";
+const X = "1450000000637534208", B = "1450000000641728512", C = "1450000000645922816", Y = "1450000000650117120";
 const link = (m: string) => `https://discord.com/channels/100000000000000002/100000000000000031/${m}`;
 const q = (over: Partial<AskQuestion> = {}): AskQuestion => ({ id: "q1", question: "Should I merge the branch now?", options: ["Merge it", "Wait"], multi: false, ...over });
 

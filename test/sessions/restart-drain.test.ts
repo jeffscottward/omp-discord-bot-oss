@@ -1114,8 +1114,9 @@ describe("ci-green.sh", () => {
     expect((await ci([mr, mr, ["pending", ...mr], ["success", ...mr]], 3600)).code).toBe(0);
     // One read without an answer starts the 5 min again: 2 reads, 1 bad read, 31 reads.
     expect((await ci([mr, mr, ["success@merge_request_event", "none"], mr], 3600)).seen.length).toBe(34);
-    // No pipeline at all: the full wait, as before.
-    expect((await ci([[]], 3600)).seen.length).toBe(361);
+    // No pipeline at all: the full wait, as before. 600 s is past the 5 min above; each read starts a few processes,
+    // so 3600 s (361 reads) took over 20 s on a busy rig and failed pipelines 3804 and 3807.
+    expect((await ci([[]], 600)).seen.length).toBe(61);
   });
   test("card safo-review-sha-ci-mr: MR-only pipelines (review line check) never decide the SHA", async () => {
     // The tests failed; a newer MR pipeline passed: still failed (no false green for the restart gate).

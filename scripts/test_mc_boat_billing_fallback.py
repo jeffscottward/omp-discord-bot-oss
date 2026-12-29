@@ -150,7 +150,7 @@ class Worker(unittest.TestCase):
         return []
 
     def run_worker(self, *extra, new_error=REFUSED, billing=OVER, state="archived", spawn_rc=0, model=GEM, receipt=None,
-                   card="c1", note=""):
+                   card="c1", note="", omp_end="sys.exit(255)", push=""):
         rec = "#!/usr/bin/env python3\nimport json, sys\na = sys.argv[1:]\nopen({!r}, 'a').write(json.dumps(a) + '\\n')\n"
         boat = write(self.path("boat"), rec.format(self.path("boat.log")) + f"""
 if a[0] == 'billing':
@@ -164,7 +164,9 @@ elif a[0] == 'new':
 elif a[0] == 'ssh' and 'BOAT_OMP_VERSION=' in a[-1]:
     print('BOAT_OMP_VERSION=omp/19.8.6')
 elif a[0] == 'ssh' and 'exec omp' in a[-1]:
-    sys.exit(255)
+    {omp_end}
+elif a[0] == 'ssh' and 'JOB_BRANCH=' in a[-1]:
+    print({push!r})
 elif a[0] == 'ssh' and 'mc-boat-receipt.json' in a[-1] and {receipt!r}:
     print({json.dumps(receipt)!r})
 """, 0o755)
@@ -261,6 +263,63 @@ elif a[0] == 'ssh' and 'mc-boat-receipt.json' in a[-1] and {receipt!r}:
         self.run_worker(new_error="", billing=GRACE)
         self.assertEqual(self.lines("spawn.log"), [])
 
+    # Card boat-exit-at-start-1228: OMP ends with an error seconds after its start, with paid time left.
+    def start(self, *extra, omp_end="sys.exit('error: No API key found for antigravity-cli.')",
+              push="BOAT_PUSH=clean BRANCH=ws/c1 SHA=- DIRTY=0 WHY=", **kw):
+        return self.run_worker(*extra, new_error="", billing=GRACE, state="running", omp_end=omp_end, push=push, **kw)
+
+    def receipts(self):
+        return [c[:3] for c in self.lines("mc.log") if c[0] == "receipt"]
+
+    def test_job_starts_on_the_rig_without_a_failed_receipt(self):
+        r = self.start()
+        self.assertEqual((r.returncode, self.receipts()), (75, []), r.stderr)
+        cmd, = self.lines("spawn.log")
+        need = cmd[cmd.index("--rig-need") + 1]
+        self.assertEqual(cmd[cmd.index("--boat") + 1], "off")
+        self.assertTrue(mc_boat.is_boat_fallback_need(need) and mc_boat.named_rig_need(need))
+        self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=HERE, boat_mode="off", rig_need=need))  # the Mac may run it
+        self.assertIn(("c1", "wB:p1"), mc_boat.moved_panes(self.path("boat-sandboxes.jsonl")))
+        status, = [c for c in self.lines("mc.log") if c[0] == "status"]
+        self.assertIn("No API key found", status[2])
+        with open(self.path("boat-start-moved-antigravity.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["count"], 1)
+
+    def test_three_in_a_row_tell_the_owner(self):
+        """Live runs never write boat.off for this, and no failed receipt reaches the mc-audit check of common errors."""
+        w, alerts = load("mc-boat-worker"), []
+        args = lambda model: mock.Mock(model=model)  # noqa: E731
+        with mock.patch.object(w, "_alert", alerts.append), mock.patch.object(mc_boat, "STATE", self.td), \
+                mock.patch.object(mc_boat, "BOAT_OFF_FLAG", self.path("boat.off")), mock.patch.dict(os.environ):
+            os.environ.pop("MC_BOAT_AUTO_OFF", None)
+            for n in range(1, 7):
+                w._count_start_failure(args(GEM), "error: No API key", int(time.time() * 1000))
+                self.assertEqual(len(alerts), n // 3)
+        self.assertIn("3 Antigravity jobs in a row", alerts[0])
+        self.start()
+        self.start(receipt={"status": "done", "summary": "ok"})
+        with open(self.path("boat-start-moved-antigravity.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["count"], 0)
+        self.assertFalse(os.path.exists(self.path("boat.off")))
+
+    def test_these_ends_keep_the_receipt(self):
+        quota = "sys.exit('Individual quota reached. Resets in 30m13s.')"
+        for name, extra, kw in (("exit 0", (), {"omp_end": "sys.exit(0)"}), ("quota", (), {"omp_end": quota}),
+                                ("boat only", ("--boat-only",), {}), ("stopped", (), {"note": "⏹️ Stopped: owner said stop"}),
+                                ("work", (), {"push": "BOAT_PUSH=pushed BRANCH=ws/c1 SHA=abc DIRTY=0 WHY="}),
+                                ("changed files", (), {"push": "BOAT_PUSH=clean BRANCH=ws/c1 SHA=abc DIRTY=3 WHY="}),
+                                ("no answer", (), {"push": ""}), ("no pane", ("--pane", ""), {})):
+            with self.subTest(name):
+                for n in ("mc.log", "spawn.log", "boat.off"):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(self.path(n))
+                self.start(*extra, **kw)
+                self.assertEqual((self.lines("spawn.log"), len(self.receipts())), ([], 1))
+
+    def test_agent_receipt_wins(self):
+        self.start(receipt={"status": "blocked", "summary": "needs x"})
+        self.assertEqual((self.lines("spawn.log"), self.receipts()), ([], [["receipt", "c1", "blocked"]]))
+
 
 class RigStart(unittest.TestCase):
     def test_the_restart_command_starts_on_the_rig(self):
@@ -272,7 +331,8 @@ class RigStart(unittest.TestCase):
                             "https://github.com/owner/vertex-research-public.git"], check=True)
             task = write(os.path.join(td, "t.md"), "# Code task\nFlow: full\nRisk: code\n\n## Acceptance check\n- [ ] done\n")
             herdr = write(os.path.join(td, "herdr"), '#!/bin/sh\necho \'{"result":{"panes":[]}}\'\n', 0o755)
-            env = dict(os.environ, HOME=td, MC_SPAWN_STATE=td, MC_SPAWN_HERDR=herdr, MC_MAC_OVERFLOW="0")
+            env = dict(os.environ, HOME=td, MC_SPAWN_STATE=td, MC_SPAWN_HERDR=herdr, MC_MAC_OVERFLOW="0",
+                       MC_DISK_GUARD="0")  # the free disk space of the test host is not part of this test
 
             def spawn(*extra):
                 r = subprocess.run([sys.executable, os.path.join(HERE, "mc-spawn"), "--dry-run", "--cwd", repo, "--label", "j",

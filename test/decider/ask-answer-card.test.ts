@@ -9,7 +9,7 @@ import { CARD_GATE_QUESTION } from "../../src/ask/card-gate.ts";
 import { findAnswered, REASK_WINDOW_MS } from "../../src/ask/reask.ts";
 import { supersededSets, type AskSetLite } from "../../src/board/needsyou.ts";
 
-const CH = "1450000000020971520";
+const CH = "1450000000037748736";
 const HOUR = 3_600_000;
 const merge = (id = "q1"): AskQuestion => ({ id, question: "Should I merge it now?", options: ["Merge", "Wait"], multi: false });
 const deploy = (id = "q2"): AskQuestion => ({ id, question: "Should I deploy it now?", options: ["Deploy", "Hold"], multi: false });

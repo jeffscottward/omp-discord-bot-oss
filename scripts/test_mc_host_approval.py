@@ -27,7 +27,7 @@ def _load(name, path):
 
 AUDIT = _load("mc_audit_host_approval", "mc-audit")
 CID, NOW = "gr-lead-to-deal", 1798379443289
-YES = "https://discord.com/channels/1/2/1450000001698693120"
+YES = "https://discord.com/channels/1/2/1450000001715470336"
 PICK = "A session outside the sandbox does the check"
 RECEIPT = ("PR #204 is merged and live (deployed head bb6a2544, CI green). Left: the signed-in live check of the COVERAGE TEST lead. "
            "It needs an unsandboxed host run: Chief: mc-spawn --isolate off with tasks/gr-lead-to-deal-livecheck.md")
@@ -35,9 +35,9 @@ HOLD = {"rule": "isolate-off", "kind": "fix", "clears": "agent", "reason": "need
         "matched": "…igned-in live check of the COVERAGE TEST lead. It «needs an unsandboxed» host run: Chief: mc-spawn --isolate off with …"}
 CARD = {"id": CID, "t": "Example Org: turn a lead into a deal", "s": "partial", "stack": "example-org", "risk": "code", "src": YES,
         "n": f"🧾 Receipt blocked (wB:p404): {RECEIPT} [waits for host run outside sandbox]", "cts": NOW - 3600_000,
-        "asked": ["1450000001698693120"]}
+        "asked": ["1450000001715470336"]}
 MENU = {"setId": "a", "createdAt": NOW - 9_500_000, "channelId": "2", "card": CID, "answered": True, "answeredAt": NOW - 9_000_000, "ownerAt": NOW - 9_000_000,
-        "answerVia": "pick", "messageIds": {"0": "1450000001698693120"}, "answers": {"gr-l2d-mailbox": [PICK]},
+        "answerVia": "pick", "messageIds": {"0": "1450000001715470336"}, "answers": {"gr-l2d-mailbox": [PICK]},
         "questions": [{"id": "gr-l2d-mailbox", "gate": "security",
                        "question": "How should the last live check of 'lead to deal' get the sign-in email for user@example.com? You allowed me to "
                                    "read it, but this job runs in a sandbox where the folder of the Example Org mailbox tool "

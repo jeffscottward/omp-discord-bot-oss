@@ -23,10 +23,10 @@ import { HTTP_PORT } from "../../src/config.ts";
 import { startHttp } from "../../src/http.ts";
 import { buildSecretDropBody } from "../../scripts/secret-drop.ts";
 
-const MC = "1450000000037748736";
-const AD = "1450000001073741824";
-const M1 = "1450000001199570944";
-const M2 = "1450000001203765248";
+const MC = "1450000000054525952";
+const AD = "1450000001090519040";
+const M1 = "1450000001216348160";
+const M2 = "1450000001220542464";
 
 describe("posterOf", () => {
   test("keeps only valid pane, card and machine; no job named = empty (Chief)", () => {
@@ -47,14 +47,14 @@ describe("pickPoster", () => {
     expect(pickPoster(posters, M1, now)).toEqual({ poster: posters[0]!, why: "reply" });
   });
   test("a reply to a message with no recorded poster picks nobody (Chief), never a guess", () => {
-    expect(pickPoster(posters, "1450000001212153856", now)).toBeNull();
+    expect(pickPoster(posters, "1450000001228931072", now)).toBeNull();
   });
   test("no reply: the newest poster of the recent window", () => {
     expect(pickPoster(posters, undefined, now)).toEqual({ poster: posters[1]!, why: "recent" });
     expect(pickPoster([posters[0]!], undefined, now)).toBeNull();
   });
   test("review F1: a newer Chief post (no job named) wins over an older job post", () => {
-    const mc: AuthPoster = { messageId: "1450000001212153856", at: now - 1000 };
+    const mc: AuthPoster = { messageId: "1450000001228931072", at: now - 1000 };
     expect(pickPoster([...posters, mc], undefined, now)).toEqual({ poster: mc, why: "recent" });
   });
 });

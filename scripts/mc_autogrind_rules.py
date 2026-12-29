@@ -90,7 +90,7 @@ def _call(deps, name, default_fn, *args, **kwargs):
 
 
 # ---------------------------------------------------------------- full hold list (card flow-unblock-engine, 2026-11-26)
-# Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001132462080): every hold
+# Owner 2026-11-26 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001149239296): every hold
 # of a card, not only the first, with evidence. Each `return "<reason>"` of skip_reason/after_risk is guarded by
 # `_gate(ctx, "<rule id>")`. In a normal run ctx has no "waive" key: _gate is always True and the start decision is the
 # same as before. gates_of() runs skip_reason again with the rule ids found so far waived ("peel"): the list is the
@@ -1020,7 +1020,7 @@ def skip_reason(c, ctx, *, deps):
     if declared in RISK_SKIP and not (gate_approved and declared in getattr(deps, "mc_gates", mc_gates).APPROVED_RISKS) \
             and _gate(ctx, "risk-declared"):
         return RISK_SKIP[declared]
-    # Owner 2026-11-16 (https://discord.com/channels/1450000000016777216/1450000000872415232/1450000000880803840):
+    # Owner 2026-11-16 (https://discord.com/channels/1450000000033554432/1450000000889192448/1450000000897581056):
     # non-engine RemoteVPS service deploys (risk service-deploy, released) may auto-start, but never a restart or deploy
     # in market hours: start such a job only when mc_gates.service_start_ok says so (after the close, early morning
     # after a trading day, any time on a weekend or NYSE holiday; card flow-unblock-engine).
@@ -1032,7 +1032,7 @@ def skip_reason(c, ctx, *, deps):
             ctx["explain"]["hit"] = hs_why
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (Chief: mc field <id> autostart 1 on the host)"
-    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000016777216/1450000001115684864/1450000001119879168):
+    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000033554432/1450000001132462080/1450000001136656384):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
     # under that owner answer), so a risk word alone grants no RemoteVPS access. Security review: only the card's own
@@ -1062,7 +1062,7 @@ def skip_reason(c, ctx, *, deps):
     # Card owner-gate-false-positives-1127: the card ID is a slug ("portfolio-member-orders-403",
     # "vertex-restart-when-idle-flake"), not an instruction, so the action rules read the title, note and task only.
     risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n" + quoted_cut(that_choice_cut(clean_task)))
-    # Owner 2026-11-15 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000859832320):
+    # Owner 2026-11-15 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000876609536):
     # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
@@ -1152,7 +1152,7 @@ def skip_reason(c, ctx, *, deps):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
         return "trading engine deploy"
-    # Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001166016512): a
+    # Owner 2026-11-26 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001182793728): a
     # worker's own blocked receipt in the note ("no anthropic credentials exist here" on Boat) reports where the last
     # run failed; it is no request for a secret, so the secrets rule skips that receipt text.
     if (any(SECRET_TAGS.match(t) for t in tg) or _call(deps, "secrets_hit", secrets_hit, ctx, RECEIPT_NOTE.sub(" ¦ ", secrets_text))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):

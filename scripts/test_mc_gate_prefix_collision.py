@@ -99,7 +99,7 @@ class CrossSurfaceParity(unittest.TestCase):
             env = {**os.environ, "MC_ITEMS": items_path, "MC_DIR": td}
             for cid in ("gate-fp-service-deploy-redesign", "flag-gate", "vertex-ui-pause"):
                 r = subprocess.run(["python3", MC_BIN, "set", cid, "backlog", "--owner-answer",
-                                    "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001694498816"], capture_output=True, text=True, env=env)
+                                    "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001711276032"], capture_output=True, text=True, env=env)
                 self.assertEqual(r.returncode, 0, f"mc set {cid} backlog failed: {r.stderr}")
             with open(items_path) as f:
                 after = {it["id"]: it for it in json.load(f)["items"]}

@@ -68,7 +68,7 @@ function makeMockMsg(opts: {
 }
 
 describe("src/runtime/pause-yield.ts", () => {
-  const MC = "1450000000037748736";
+  const MC = "1450000000054525952";
 
   it("isChiefJobKey matches bare, mirror-, voice-, and scoped keys while rejecting collisions", () => {
     expect(isChiefJobKey(MC, MC)).toBe(true);
@@ -256,7 +256,7 @@ describe("src/runtime/pause-yield.ts", () => {
 });
 
 describe("src/runtime/working-chrome.ts", () => {
-  const MC = "1450000000037748736";
+  const MC = "1450000000054525952";
   const OTHER = "100000000000000014";
 
   it("NEVER calls .delete() in Chief across all 4 cleanup kinds and all 7 outcomes", async () => {
@@ -526,7 +526,7 @@ describe("src/runtime/auto-decider-runtime.ts", () => {
   it("breaks the live unit-firstmate-index-path 'Done, try again' 24h loop end-to-end", () => {
     const hub = createTestHub();
     const baseNow = 1_763_900_000_000;
-    const channelId = "1450000000037748736";
+    const channelId = "1450000000054525952";
     const cardId = "unit-firstmate-index-path";
     const questionKey = "index path failed retry?";
     const choice = "Done, try again";

@@ -8,7 +8,7 @@
 # Usage: scripts/bootstrap.sh [--dry-run] [--yes] [--voice] [--enable] [--skip-tests]
 #   --dry-run     show every step; write nothing outside /tmp
 #   --yes         no prompts (config files get placeholders you fill in later)
-#   --voice       also set up local speech: Whisper (speech to text) and Kokoro (text to speech)
+#   --voice       also set up local speech: Cohere Transcribe (speech to text) and Kokoro (text to speech)
 #   --enable      enable and start the systemd user units at the end
 #   --skip-tests  skip bun test / typecheck / kit self-tests
 set -euo pipefail
@@ -51,7 +51,7 @@ need() { # need <cmd> <required|optional> <why>
 need bun required "runs the bot: https://bun.sh"
 need git required "repo updates"
 need python3 required "dashboard builders, kit scripts"
-need uv required "Whisper server (uv run) and Kokoro venv: https://docs.astral.sh/uv/"
+need uv required "Speech-to-text server (uv run) and Kokoro venv: https://docs.astral.sh/uv/"
 need omp required "the agent the bot drives: Oh My Pi (omp)"
 need herdr required "terminal sessions mirrored to Discord, approval tabs"
 need ffmpeg required "voice and radio audio"
@@ -135,7 +135,7 @@ if [ "$DRY" = 1 ]; then run_kit=(bash "$REPO/kit/install.sh" --dry-run); else ru
 OMP_KIT_ENV="$CFG/kit.env" "${run_kit[@]}"
 
 if [ "$VOICE" = 1 ]; then
-  step "6. Local speech (Kokoro TTS in $KOKORO_DIR; Whisper runs through uv)"
+  step "6. Local speech (Kokoro TTS in $KOKORO_DIR; speech to text runs through uv)"
   if [ -e "$KOKORO_DIR/kokoro-v1.0.onnx" ]; then say "  keep $KOKORO_DIR (model present)"; else
     run mkdir -p "$KOKORO_DIR"
     base="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"

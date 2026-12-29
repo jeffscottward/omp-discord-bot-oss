@@ -278,7 +278,7 @@ export function cardItemUrl(id: string, dash: string): string | undefined {
 }
 
 /** A card title's link: the job's source message, else the card page. Never the ask menu `q` (link audit
- * 2026-11-15, owner msg 1450000000843055104): questions have their own ❓ question / 🙋 you links. */
+ * 2026-11-15, owner msg 1450000000859832320): questions have their own ❓ question / 🙋 you links. */
 export function cardLink(c: McCard, dash: string): string | undefined {
   if (c.src && DISCORD_MSG.test(c.src)) return c.src;
   return dash ? `${dash}?item=${encodeURIComponent(c.id)}` : undefined;

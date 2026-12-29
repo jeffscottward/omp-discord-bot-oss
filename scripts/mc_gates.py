@@ -15,6 +15,7 @@ Card fields:
           2026-11-26, card flow-unblock-engine: holidays, weekends and early closes count).
 """
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -544,7 +545,7 @@ def close_min(d):
 
 
 def market_hours(now=None):
-    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000016777216/1450000000872415232/1450000000880803840:
+    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000033554432/1450000000889192448/1450000000897581056:
     no RemoteVPS restart or deploy in market hours, at least 1 h before the 09:30 open): 08:30 to the close ET (16:00,
     13:00 on early-close days) on an NYSE trading day. Weekends and NYSE holidays have none. No ET clock = market hours
     (fail closed). This is the one meaning of "market hours" and "market closed" in the mc tools."""
@@ -620,7 +621,7 @@ def next_window_open(name="remotevps-deploy", now=None):
 
 
 def until_why(it):
-    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001145044992:
+    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001161822208:
     a "clears tomorrow" row must say why): the `untilWhy` field, else the note segment that names the until time,
     without URLs, cut to 160 characters. Empty when nothing says why."""
     # Trading cards show no note text (notes may carry money or sizes).
@@ -832,7 +833,7 @@ def gate_approvable(it):
                 or OWNER_ANSWERED.search(note) or _NO_AUTO.search(note) or owner_said_no(note) or _ERRAND_TEXT.search(title + "\n" + note))
 
 
-# Owner 2026-12-24 (https://discord.com/channels/1450000000016777216/1450000001157627904/1450000001656750080): trading
+# Owner 2026-12-24 (https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001673527296): trading
 # controls are outside card gate-menu-auto-approve and always stay owner asks. The risks an approval may cover ("" =
 # none declared); every other value, also one this list does not know, keeps the menu.
 APPROVAL_RISKS = frozenset({"", *SAFE, *ELEVATED, "kb-build", *APPROVED_RISKS})
@@ -1032,6 +1033,7 @@ def end_approval(it):
     it.pop("autoApproved", None)
     it.pop("autostart", None)
     it.pop("gateAsks", None)
+    it.pop("gateRan", None)
     if "approved" not in (it.get("gateSeen") or []):
         it["gateSeen"] = [*(it.get("gateSeen") or []), "approved"]
 
@@ -1055,6 +1057,10 @@ def keep_gates(it):
     # long as the note holds the mark: another release of the card takes `autoApproved` away.
     if it.get("autoApproved") and "owner-no" not in seen and HIS_ANSWER.search(note):
         end_approval(it)  # he decides this card himself now
+    if not it.get("autoApproved"):
+        it.pop("gateRan", None)
+    elif it.get("s") == "running":
+        it["gateRan"] = True
     marked = AUTO_APPROVED_MARK in note
     if isinstance(it.get("gateAsks"), int) and (marked or it.get("autoApproved")):
         it["gateAsks"] = -1 if new_gate_question(it) else min(_gate_asks(note), it["gateAsks"])
@@ -1327,6 +1333,153 @@ def _gate_asks(note):
     return len(OWNER_GATE_NOTE.findall(note.partition(AUTO_APPROVED_MARK)[2] or note))
 
 
+# Card gate-note-changed-after-menu: an answer or approval of an R20 gate question counts only for the note that the question showed.
+# The question text holds that note, in full or with a version (mc_decisions.whole_note). The bot keeps the text in asks.json and
+# decisions.jsonl, which a job sandbox cannot write.
+# Text that tools write into a note, each matched by its fixed words, on a note with all its lines joined; any other text is a change.
+TOOL_TEXT = re.compile("|".join((
+    r"\[(?:⚠️ needs-owner card has no|⚠️ waiting card has no menu|⚠️ open card has no question link|🚧 main blocker:|unblocked: |blocked by |blocked; "
+    r"|dropped receipt blockedBy: |silent \d+ min; )[^\]]*\]",  # mc-autoclear
+    r"⟨unit [^⟩]*⟩",  # mc-autoclear R6
+    r"^working: .{1,80}?\.(?=\s|$)",  # mc-autoclear R3
+    r"\[(?:parked blocker removed: |waits until )[^\]]*\]",  # mc
+    r"\[(?:reconcile(?:: | -> )|failed \d+x: |running with no job|job was the always-on |JEV: job stopped)[^\]]*\]",  # mc-audit
+    r"\[autogrind: [^\]]*\]",  # mc-autogrind
+    r"\[ci-infra \S+ fixed on the base: [^\]]*\]",  # mc_ciinfra
+    r"\[(?:job (?:ended|stopped)|blocker done|stopped)[;,] [^\]]{0,40}needs check\]",  # mc-autoclear R8 and R15, mc-jobwatch, mc-stallheal
+    r"\[dashboard: ask menu open \([^)]*\)\]",  # src/main/card-ask.ts
+    r"^📨 answered .*? ⏪ before: |^📨 answered \d\d:\d\d(?:: .{1,120}|; working)$",  # src/board/queued.ts (answeredNote cuts at 120)
+    r"^📨 already answered \(.*\): https://\S+$|^🤖 auto-decided \(owner rule 2026-11-19, no hard gate\): \S+$",  # mc set, in place of the note
+    r"↩️ owner reversed the auto-decision(?:\. Before: )?",  # src/ask/card-gate.ts
+    re.escape(AUTO_APPROVED_MARK) + r" \(\S+\):(?: the job does the work this card names and asks again before a gated step\.)?",  # mc-autoclear R20
+    r"🔓 Unblocked: \S+ done \(mc-prwatch\)\.",
+    r"📦 Discord channel deleted; saved copy: \S+",  # mc
+    r"🧹 tab closed \(.{0,120}?, \d\d:\d\d\)",  # mc-tabwatch
+    r"🔧 Needs a check: its owner link \S+ is no live menu, Approve or secret drop \(answered, expired or a notice\); it was \w+\.",  # mc-autoclear R19
+    r"🔧 Needs a check: it said \w+, but no surface had a live owner step for it \(mc-needs-invariant\)\.",
+    r"🛑 Disarmed by owner \(trace page\) .{1,40}?: pre-approval revoked\.",  # mc-autogrind
+    r"🛡️ Armed by owner \(trace page\) .{1,40}?: pre-approved for .{1,80}?\.(?: \(Approved: [^)]*\))?(?=\s|$)",
+    r"▶️ Started by the owner \(trace page\) .{1,40}?: stop marker removed\.(?: Before: )?|✅ Owner approval .{1,200}? \(▶️ Start anyway\)",
+    r"\[retry cap: (?:waits for the fix in [\w.-]+|the cause is fixed)\]",  # mc_retry_cause
+    r"\[Unfinished work of a killed Mac run is on the rig branch [^\]]+\]|\[Changed rig files that a killed Mac run did not send are in [^\]]+\]"  # mc-mac-worker
+    r"|\[A Mac job without a repo left commits on the branch [^\]]+ on omarchy-rig\.\]"
+    r"|\[(?:Mac job moved to [^\]:]+: |moved from [^\],]+, no usable model there: )[^\]]*\](?: Work so far: rig branch \S+\.(?=\s|$))?(?: Files that could not be pushed: \S+ on \S+\.(?=\s|$))?",
+    r"\[\w+ job (?:stopped on the Antigravity quota|hit Antigravity disabled/ToS error); [^\]]*\] mc-autogrind",  # mc-autogrind
+    r"❔ Blocker unclear: .{1,300}?\. Question in the job channel\.",  # mc-audit
+    r"🛡️ Blockers done \([^)]*\); owns open PR \S+: resumed\.",  # mc-autoclear R17
+    r"^🛡️ PR guard: \S+ is .{1,60}? and no job owns it; resumed \(.{1,560}? \| ",  # mc_prguard
+    # These notices take the place of the note (mc-spawn, mc-autogrind, mc-boat-worker).
+    r"⏳ CI wait: PR #\S+ .{1,60}?; the resume waits for [\w, -]{1,300}\.|🔁 CI wait ended: PR #.{1,400}? \(the ended wait holds none\)\.",
+    r"⏳ Boat had no paid time left; the job starts again on omarchy-rig|⏳ Boat has no paid time left; this Boat-only card starts when Boat accepts new sandboxes",
+    r"⏳ every Boat Claude login is used up; the lane resumes at the reset",
+    r"📥 Queued .{1,400}?\(queue \S+\)\.|⏸️ Held by dev-freeze-gate: .{1,400}?; mc-tick starts it when the freeze ends\.",
+    r"📥 mc-spawn queue: the queued start failed \d+ times .{1,300}?; left the queue; needs check",
+    r"🛡️ mc-spawn queue did not start this sweep hand-off .{1,600}? risk <value>\); needs check",
+    r"^⛔ mc-spawn could not start the job: .{0,300}$|^\[prompt not submitted; needs check\] mc-spawn: tab .{0,400}$",  # with an error text
+)))
+_GATE_ASK = re.compile(r"\[([\w.-]{1,80})\] (.*?)(?: \(the automatic approval ended\))?(?: \(asked again \d+\))?\s*→ This card names an owner gate\. How should it go on\?")  # mc-autoclear r20
+# The fixed answers that start nothing: they count for every note. "Drop the table" can be one of the choices, so it is not here.
+_STARTS_NOTHING = re.compile(r"(?i)^\W*(?:other\W+)?(?:keep it parked|decide later|deny|no|not now|later)\W*$")
+# His own words for a park, with a time or a reason behind it at most: "Keep it parked, too expensive". Not when they also order something.
+_ONLY_PARKS = re.compile(r"(?i)^\W*(?:other\W+)?(?:please\s+)?(?:(?:keep|leave)\s+(?:(?:it|this|this card|the card)\s+)?parked|park(?:\s+(?:it|this card|this|the card))?)(?:\s+for now)?"
+                         r"(?:\W*$|\s*[,;.:(–—-]|\s+(?:until|till|because|since|as|after|before)\b)")
+_ORDERS = re.compile(r"(?i)\b(?:approved?|go(?:\s+ahead)?|start|yes|do|release|resume|run|but|except|and|then|instead|drop|delete|buy|pay|use|proceed|continue|launch|ship|deploy|send|move|build|merge|execute|make|finish|wipe|remove|switch)\b")
+
+
+def starts_nothing(answer):
+    """True when his answer starts no work, whatever the note says now."""
+    a = str(answer or "")
+    return bool(_STARTS_NOTHING.match(a) or (_ONLY_PARKS.match(a) and not _ORDERS.search(a)))
+_CUT_FROM = 500  # tools cut a note at 560, 600 or 900 characters, not always with "…"
+
+
+def own_text(note):
+    """The words of the note itself, without tool text. An error text that asks for his approval stays."""
+    one = lambda s: re.sub(r"\s+", " ", s).strip()
+    keep = lambda m: m.group(0) if m.group(0).startswith(("⛔", "[prompt")) and OWNER_GATE_NOTE.search(m.group(0)) else " "
+    old, s = None, one(str(note or ""))
+    while s != old:  # a mark in front can stand behind another one
+        old, s = s, one(TOOL_TEXT.sub(keep, s))
+    return s
+
+
+def note_changed(question, card, note):
+    """True when `question` is the R20 gate question of `card` and the card's note is not the one it showed."""
+    one = lambda s: re.sub(r"\s+", " ", str(s or "")).strip()
+    m, now = _GATE_ASK.fullmatch(one(question)), own_text(note)
+    if not m or m.group(1) != card or not now:  # no `now`: a tool took the place of the note, nothing to compare
+        return False
+    v = re.search(r"\(note shortened, version ([0-9a-f]{8}); full card: \S+\)$", m.group(2))
+    part = re.sub(r"^…\s*|\s*…$", "", now)
+    if v:  # a tool can have cut the end off, back to a sentence that the menu shows
+        return v.group(1) not in [hashlib.sha256(x.encode()).hexdigest()[:8] for x in (now, one(note))] \
+            and not (part and now.endswith("…") and m.group(2).startswith(part))
+    asked = own_text(m.group(2))
+    cut = bool(part) and (part != now or len(now) >= _CUT_FROM)  # a tool cut the start or the end off
+    return asked != now and not (cut and (asked.startswith(part) or asked.endswith(part)))
+
+
+def gate_questions(it, bot_dir=None, answered=False):
+    """{message id: question} of the R20 gate menus of this card in the bot's asks.json. `answered`: only those with an answer.
+    Not a menu that ↩️ Reverse posted (`reversed`): it has the old question on a card whose job can have changed the note before."""
+    try:
+        with open(os.path.join(_bot_dir(bot_dir), "asks.json"), encoding="utf-8") as f:
+            sets = _ask_sets(json.load(f), "sets", "closed")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for x in sets:
+        qs = x.get("questions") or []
+        m = _GATE_ASK.fullmatch(re.sub(r"\s+", " ", str(qs[0].get("question") or "")).strip()) if len(qs) == 1 and isinstance(qs[0], dict) else None
+        if m and m.group(1) == it.get("id") and not qs[0].get("reversed") and (not answered or (x.get("answered") and not x.get("cancelled"))):
+            out.update(dict.fromkeys(_ask_set_ids(x), qs[0]["question"]))
+    return out
+
+
+def answer_is_stale(it, menu, answer="", bot_dir=None):
+    """True when an answer on the gate menu `menu` (message link or id) does not count for this card: the note changed after the
+    menu was posted, and the answer is not one that starts nothing. Not on a running or done card: its notes are the job's own progress."""
+    if it.get("s") in ("running", "done"):
+        return False
+    m = re.search(r"(\d+)$", str(menu or "").strip())
+    q = gate_questions(it, bot_dir).get(m.group(1)) if m else None
+    return bool(q) and not starts_nothing(answer) and note_changed(q, it.get("id"), it.get("n"))
+
+
+def refuse_answer(it):
+    """`mc` calls this when his answer on a gate menu does not count: mc-autoclear R20 asks again, with a question of its own."""
+    it["gateAgain"] = True
+    it["gateRefused"] = (it["gateRefused"] if isinstance(it.get("gateRefused"), int) else 0) + 1
+
+
+def _started_since(cid, ms, spawn_dir=None):
+    """True when mc-spawn started a job for card `cid` after `ms` (spawned.jsonl; it takes the row of a failed start out)."""
+    d = spawn_dir or os.environ.get("MC_SPAWN_STATE") or os.path.join(os.path.expanduser("~"), ".local/state/mc-spawn")
+    try:
+        with open(os.path.join(d, "spawned.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if f'"{cid}"' in line:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and r.get("card") == cid and _num(r, "tsMs") > ms:
+                        return True
+    except OSError:
+        pass
+    return False
+
+
+def approved_note_changed(it, bot_dir=None):
+    """True when the note of an automatically approved card changed before its job started or went on. Behind that the notes are
+    the job's own progress: only new_gate_question counts then. `gateRan` (keep_gates) = the approved card was running; a job that
+    was there before the approval goes on without a new start."""
+    if not it.get("autoApproved") or it.get("gateRan") or it.get("s") == "running":
+        return False
+    rec = _approval_record(it, bot_dir)
+    return bool(rec) and note_changed(rec.get("question"), it.get("id"), it.get("n")) and not _started_since(it.get("id"), _num(rec, "at"))
+
+
 def new_gate_question(it):
     """True when the note of an approved card asks for the owner's go-ahead again: before the approval mark, or behind it
     more often than at the release (`gateAsks`, see keep_gates)."""
@@ -1341,7 +1494,7 @@ def approval_ended(it, mcdir):
     if not it.get("autoApproved") or "owner-no" in (it.get("gateSeen") or []):
         return False
     block = card_approval_block(it, mcdir)
-    return new_gate_question(it) or bool(block and not block[1].startswith(HARNESS_MENTION)) \
+    return new_gate_question(it) or approved_note_changed(it) or bool(block and not block[1].startswith(HARNESS_MENTION)) \
         or (refused_on_a_menu(it, _bot_dir()) and not refused_on_a_menu(it, _bot_dir(), clear=True))
 
 
@@ -1357,7 +1510,7 @@ def gate_auto_approved(it, bot_dir=None):
         return False
     rec = _approval_record(it, bot_dir)
     # His no on a menu of the running job: the bot writes no mark on a running card.
-    return bool(rec) and not new_gate_question(it) and not refused_on_a_menu(it, _bot_dir(bot_dir))
+    return bool(rec) and not new_gate_question(it) and not approved_note_changed(it, bot_dir) and not refused_on_a_menu(it, _bot_dir(bot_dir))
 
 
 def cut_note(text, cap=560):

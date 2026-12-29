@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -342,6 +343,40 @@ class TaskText(unittest.TestCase):
             finally:
                 os.chmod(shut, 0o700)
             self.assertEqual(out.stdout.strip(), "~/.config/shut: a folder that cannot be read", out.stderr[-300:])
+
+    def test_login_change(self):
+        sys.path.insert(0, HERE)
+        import mc_mac_files as m
+        refused = (
+            "gh auth logout", "gh auth logout -h github.com", "env GH_REPO=a/b gh auth login", "/usr/bin/gh auth token",
+            "gh auth git-credential get", "gh auth status --show-token", "gh auth status -t", "glab auth logout",
+            "env -u GH_TOKEN gh auth logout", "env -i HOME=/x bash -c 'gh auth logout'", "sudo -n gh auth logout",
+            "nice -n 5 gh auth refresh", "timeout -k 5 30 gh auth switch", "nohup gh auth logout", "command gh auth logout",
+            "bash -lc 'cd x && HOME=/t gh auth logout || true'", "bash -c 'if gh auth status -t; then :; fi'",
+            "bash -c 'timeout 5 gh auth logout'", "bash -c 'x=$(gh auth token)'", "bash -c '! gh auth logout'",
+            "bash -c 'env -u GH_TOKEN gh auth logout'", "bash -c '/usr/bin/env gh auth logout'", "gh auth status -at",
+            "bash -c 'HOME=\"/tmp/a b\" gh auth logout'", "bash -c 'timeout -s KILL 0.5 gh auth logout'",
+            "bash -c 'if false; then :; elif gh auth logout; then :; fi'", "bash -c 'echo x | xargs gh auth logout'",
+            "bash -c 'bash -c \"gh auth logout\"'", "timeout --signal KILL 5 gh auth logout", "bash -c 'gh auth logout;ls'",
+            "bash -c 'echo \"$(gh auth token)\"'", "bash -c 'true\ngh auth logout\n'", "bash -e -c 'gh auth logout>/dev/null'",
+            "bash -euo pipefail -c 'gh auth logout'", "bash -o pipefail -c 'gh auth token | wc -c'")
+        passed = (
+            "gh auth status", "gh auth status -h github.com", "gh pr create --title 'stop gh auth logout'", "gh auth", "",
+            "env", "grep -rn 'gh auth login' docs", "bash -c 'grep -rn \"gh auth login\" docs'", "bash x.sh", "bash -c",
+            "bash -c 'gh pr create --title \"stop gh auth logout\"'", "bash -c 'git push \"$@\"' _ 'title=stop gh auth logout'",
+            "bash -c 'gh auth status; ls -t'", "bash -c 'gh auth status'", "gh pr list",
+            "gh pr comment 5 --body 'Do not run `gh auth login` here'", "grep -rn '`gh auth login`' docs",
+            "bash -c 'gh auth status\nls -t'", "bash -c 'gh auth status 2>&1 | sort -t:'")
+        self.assertEqual([c for c in refused if not m.login_change(shlex.split(c))], [])
+        for script, bad in (("# don't keep it\ngh auth logout\n# can't fail\n", True), ("cat <<E\nit's\nE\n(gh auth logout)", True),
+                            ("ls # don't\ngh auth logout # can't", True), ("x=`gh auth token`", True), ("echo `gh auth status`", False),
+                            ("# It's safe\ngh auth status; gh pr list", False), ("cat <<E\nit's\nE\ngh auth status\nls -t", False)):
+            self.assertEqual(bool(m.login_change(["bash", "-c", script])), bad, script)
+        self.assertEqual([c for c in passed if m.login_change(shlex.split(c))], [])
+        start = time.monotonic()
+        for text in ("1 2 3 4 5\n", "NAME=some_value\n", "\n", "$(", "bash -c ", "a b "):
+            m.login_change(["bash", "-c", text * (60_000 // len(text))])
+        self.assertLess(time.monotonic() - start, 10)
 
 
 if __name__ == "__main__":

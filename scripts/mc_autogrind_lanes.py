@@ -321,7 +321,7 @@ def pause_neon(conf, why, until_ms, now, group=None, *, deps):
                 f"{getattr(deps, "mc_agquota", mc_agquota).active_model(models, new, now)}")
         return
     until_ms = lane_until
-    # Owner 2026-11-25 (msg 1450000001094713344): Boat is never blocked. A Neon quota pause closes only the Neon
+    # Owner 2026-11-25 (msg 1450000001111490560): Boat is never blocked. A Neon quota pause closes only the Neon
     # lane (NEON_PAUSE); it no longer writes boat.off, so the Boat Claude lane stays open.
     if lane_until <= lane_before:  # the lane was already closed at least this long
         return
@@ -577,7 +577,7 @@ def neon_lane_open(conf, dry_run=False, probe=None, now_ms=None, quota=None, ant
     if group == getattr(deps, "mc_agquota", mc_agquota).ANTHROPIC:
         # A Claude quota read cannot lift this: the token needs a refresh that live Boat sandboxes block.
         # The usage read below is the rig's own login, so it says nothing about a missing login of the Boat profile.
-        wait = getattr(deps, "mc_boat", mc_boat).boat_claude_login_down(now) or \
+        wait = getattr(deps, "mc_boat", mc_boat).boat_claude_login_down(now, model) or \
             getattr(deps, "mc_boat", mc_boat).boat_claude_refresh_wait(now)
         if wait:
             return False, f"paused: {wait}"[:200]
@@ -663,7 +663,7 @@ def set_active_neon_model(conf, now_ms=None, *, deps):
     return conf
 
 def neon_lane_pick(conf, dry_run=False, probe=None, now_ms=None, quota=None, real=None, anthropic_usage=None, *, deps):
-    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001124073472): try the lane models
+    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001140850688): try the lane models
     (neonModels, preference order) and set conf["neonModel"] to the first one whose quota group is open, so this run's
     lane starts use it. The lane is closed only when every model's group is closed (all pool accounts used up).
     Card ag-disabled-fallback-anthropic (owner 2026-12-02): when an Antigravity model hits an account-disabled / ToS

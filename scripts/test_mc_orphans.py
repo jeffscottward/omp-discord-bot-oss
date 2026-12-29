@@ -1806,7 +1806,7 @@ class HarnessGateTests(unittest.TestCase):
 
     BOT = "gitlab:owner/omp-discord-bot"
     APP = "owner/shop-app"
-    GUILD = "1450000000016777216"
+    GUILD = "1450000000033554432"
     ORDINARY = {"title": "Cart: show the tax", "body": "Adds a tax line. Tests are green.", "branch": "ws/cart-tax", "labels": [],
                 "files": ["src/cart.ts", "test/cart.test.ts"]}
 
@@ -1833,8 +1833,8 @@ class HarnessGateTests(unittest.TestCase):
             json.dump({"sets": list(sets), "closed": kw.get("closed", [])}, f)
 
     def menu(self, card, text="May the gate accept it?", **kw):
-        return {"setId": "my77lnc4c", "channelId": "1450000001711276032", "status": "open", "card": card, "answers": {},
-                "messageIds": {"0": "1450000001715470336"}, "questions": [{"id": "q", "question": text, "options": ["Accept", "Close it"]}], **kw}
+        return {"setId": "my77lnc4c", "channelId": "1450000001728053248", "status": "open", "card": card, "answers": {},
+                "messageIds": {"0": "1450000001732247552"}, "questions": [{"id": "q", "question": text, "options": ["Accept", "Close it"]}], **kw}
 
     def run_with_fakes(self, fn):
         """(result, posted bodies, mc calls) of fn() with a fake bot and a fake mc."""
@@ -1897,7 +1897,7 @@ class HarnessGateTests(unittest.TestCase):
                             {"label": "Close the PR", "description": "Pick this if you do not want the change. I will close it with a short reason."},
                             {"label": "Leave it open", "description": "Pick this to decide later. I do nothing and do not ask again."},
                             "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False}
-        self.assertEqual(posts, [{"card": cid, "channel": "1450000000037748736",
+        self.assertEqual(posts, [{"card": cid, "channel": "1450000000054525952",
                                   "text": "```ask\n" + json.dumps({"questions": [want]}, ensure_ascii=False) + "\n```"}])
         self.assertEqual(calls[0], ["q", cid, url])
 
@@ -2005,7 +2005,7 @@ class HarnessGateTests(unittest.TestCase):
         cid = O.card_id(self.BOT, "375")
         self.menus(self.menu(cid))
         url, posts, calls = self.ask(self.BOT, "375", self.ORDINARY)
-        self.assertEqual(url, f"https://discord.com/channels/{self.GUILD}/1450000001711276032/1450000001715470336")
+        self.assertEqual(url, f"https://discord.com/channels/{self.GUILD}/1450000001728053248/1450000001732247552")
         self.assertEqual(posts, [])
         self.assertEqual(calls[0], ["q", cid, url])
         self.assertEqual(calls[1][:3], ["set", cid, "waiting"])

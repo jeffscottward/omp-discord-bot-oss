@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Files between omarchy-rig and a job on omarchy-mac (card mac-takes-file-jobs).
 
-Owner 2026-12-28 (https://discord.com/channels/1450000000016777216/1450000000377487360/1450000001707081728): a job that
+Owner 2026-12-28 (https://discord.com/channels/1450000000033554432/1450000000394264576/1450000001723858944): a job that
 needs files from the rig can run on the Mac; the files travel over ssh. Design: docs/designs/mac-takes-file-jobs/plan.md.
 
 One file for both computers. mc-mac-worker copies it into the job's work folder on the Mac:
@@ -11,6 +11,7 @@ One file for both computers. mc-mac-worker copies it into the job's work folder 
   changed                    list the changed files that were not sent
   unsent <folder>            list the files of a folder that no `put --as` sent (the result of a job without a repo)
   save                       keep the files that were not sent in a state folder on the rig (end of the run)
+  login <command>...         exit 2 when a `rig` command changes or prints the GitHub or GitLab login of the rig
   units <command>...         exit 2 when a `rig` command changes systemd units (for a job with a sandbox profile)
 On the rig (called by the commands above over ssh, or by mc-mac-worker):
   send / take / store        the other end of get / put / save
@@ -678,10 +679,49 @@ def unit_change(words: list[str]) -> str | None:
     return None
 
 
+def _shell_words(script: str) -> list[str]:
+    """The words of a shell script; each operator is a word, and a quoted text is one word."""
+    comment = r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()])#.*"""  # an apostrophe in a comment opens no quote
+    script = re.sub(comment, lambda m: m[1] or "", script).replace("\n", " ; ")
+    lex = shlex.shlex(script, posix=True, punctuation_chars="();<>|&`")
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        return list(lex)
+    except ValueError:  # an open quote, as in a here-document
+        return re.findall(r"[;&|()<>`]+|[^\s;&|()<>`]+", script)
+
+
+def login_change(words: list[str], in_script: bool = False) -> str | None:
+    """The `gh auth` or `glab auth` part of a `rig` command that changes or prints the login of the rig, else None.
+    A test on the Mac ran `gh auth logout` with a temporary HOME; the `gh` of the job sent it to the rig, and every job
+    there lost GitHub (2026-12-28). Only `auth status` without the token passes. `gh`, `auth` and `logout` count as three
+    words in a row, after any prefix; a title that names the command is one word. This stops accidents, not intent."""
+    for n, word in enumerate(words):
+        name = os.path.basename(word)
+        if name in ("gh", "glab") and words[n + 1:n + 2] == ["auth"]:
+            end = next((k for k in range(n + 2, len(words)) if re.fullmatch(r"[;&|()<>`]+", words[k])), len(words))
+            rest = words[n + 2:end]
+            verb = next((w for w in rest if not w.startswith("-")), "status")
+            if verb != "status" or any(re.fullmatch(r"-[a-zA-Z]*t[a-zA-Z]*|--show-token(=.*)?", w) for w in rest):
+                return f"{name} auth {verb}"
+        scripts = re.split(r"\$\(|`", word)[1:] if in_script else []  # a command inside a quoted text
+        if name in ("bash", "sh", "zsh"):
+            c = next((k for k in range(n + 1, len(words)) if re.fullmatch(r"-[a-z]*c[a-z]*", words[k])), len(words))
+            scripts += [w for w in words[c + 1:] if not w.startswith("-")][:1]
+        for script in scripts:
+            if bad := login_change(_shell_words(script), True):
+                return bad
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     for out in (sys.stdout, sys.stderr):
         out.reconfigure(errors="backslashreplace")
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["login"]:
+        if bad := login_change(argv[1:]):
+            print(f"rig: refused: `{bad}`: all jobs on the rig share this login, and it must not be printed", file=sys.stderr)
+        return 2 if bad else 0
     if argv[:1] == ["units"]:
         if bad := unit_change(argv[1:]):
             print(f"rig: refused: `{bad}`: this job cannot change systemd units, as in its sandbox on the rig. "

@@ -11,7 +11,7 @@ import { clearCancelledCards, markQueued, noFolds, parseCards, repairRefs, setAp
 import { OwnerQuestions, type OwnerQuestionDeps } from "../../src/main/owner-questions.ts";
 
 const G = "100000000000000002", CH = "100000000000000031", KIT = join(import.meta.dir, "..", "..", "kit", "bin");
-const X = "1450000000620756992", D = "1450000000624951296", Y = "1450000000633339904", Z = "1450000000637534208";
+const X = "1450000000637534208", D = "1450000000641728512", Y = "1450000000650117120", Z = "1450000000654311424";
 const T = Date.now() - 100_000;
 const link = (m: string) => `https://discord.com/channels/${G}/${CH}/${m}`;
 const q = (over: Partial<AskQuestion> = {}): AskQuestion => ({ id: "q1", question: "Should I merge the branch now?", options: ["Merge it", "Wait"], multi: false, ...over });
@@ -625,9 +625,9 @@ describe.skipIf(!haveMc)("the cards of a folded menu (real mc and R19)", () => {
     again.sweepRepeats(T + 7);
     // A wrapper that rewrites the link first: the compare-and-set refuses the write.
     const mc = join(w.dir, "mc");
-    writeFileSync(mc, `#!/bin/sh\n${w.o.mc} q "$2" ${link("1450000000641728512")} >/dev/null\nexec ${w.o.mc} "$@"\n`, { mode: 0o755 });
+    writeFileSync(mc, `#!/bin/sh\n${w.o.mc} q "$2" ${link("1450000000658505728")} >/dev/null\nexec ${w.o.mc} "$@"\n`, { mode: 0o755 });
     expect(await relinkFolded(again, G, { ...w.o, mc, log: (l) => logs.push(l) })).toEqual([]);
-    expect(w.card().q).toBe(link("1450000000641728512"));
+    expect(w.card().q).toBe(link("1450000000658505728"));
     expect(logs[0]).toContain("card-b not linked to the kept menu");
   });
 });

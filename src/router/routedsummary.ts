@@ -1,8 +1,8 @@
 /**
- * Card routed-rows-short (owner 2026-11-14, msg 1450000000805306368): the Master queue "📨 Routed:" rows show a
+ * Card routed-rows-short (owner 2026-11-14, msg 1450000000822083584): the Master queue "📨 Routed:" rows show a
  * 3-6 word summary of the owner's message, made by Claude Haiku on OMP's subscription credential (the same route as
  * src/claudejudge.ts; never OpenRouter). The summary is cached per owner message id in the mc-clean ledger.
- * Card mq-routed-title-half (owner 2026-11-23, msg 1450000001086324736): cut link text length in half (max 30 chars;
+ * Card mq-routed-title-half (owner 2026-11-23, msg 1450000001103101952): cut link text length in half (max 30 chars;
  * fallback prefix ≤20 chars) so Routed rows fit on one line on mobile screens. A URL is never a masked-link label.
  */
 import { CLAUDE_ENDPOINT, CLAUDE_MODEL } from "./claudejudge.ts";

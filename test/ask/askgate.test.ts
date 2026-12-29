@@ -260,7 +260,7 @@ test("fallback menu: the question with Not now and ✏️ Other, a valid ask blo
   expect(ask.questions?.[0]?.options).toEqual([NOT_NOW_OPTION, OTHER_OPTION]);
 });
 
-test("fallback menu offers real choices, never only Not now + Other for a decision (owner msg 1450000000843055104)", () => {
+test("fallback menu offers real choices, never only Not now + Other for a decision (owner msg 1450000000859832320)", () => {
   const opts = (q: string) => extractAsk(fallbackMenu(q)).questions?.[0]?.options;
   // Live menus from 2026-11-13/14 that showed only "⏸️ Not now" + ✏️ Other:
   expect(opts("Decision for you: do you want more agent capacity (an extra rig or a VPS)?")).toEqual(["Extra rig", "VPS", NOT_NOW_OPTION, OTHER_OPTION]);
@@ -309,7 +309,7 @@ describe("finished report that links its posted ask", () => {
     "",
     "**Decision for you**",
     "- The stage 2 card also planned to store these labels in Postgres.",
-    "- The question has buttons, 2 options and a timing chart: [store now, or wait](https://discord.com/channels/1450000000016777216/1450000000792723456/1450000000977272832). I recommend \"wait\".",
+    "- The question has buttons, 2 options and a timing chart: [store now, or wait](https://discord.com/channels/1450000000033554432/1450000000809500672/1450000000994050048). I recommend \"wait\".",
     "",
     "**Card status**",
     "- `x` is done.",
@@ -435,7 +435,7 @@ describe("a standing rule is not an ask", () => {
   });
   // The full reply behind the report (2026-12-23). A shortened copy hid that "waits", "not live yet" and "Next: wait" kept the menu.
   const FULL = [
-    "✅ **The data erase job is started. You do not need to do anything now:** <#1450000001644167168>.",
+    "✅ **The data erase job is started. You do not need to do anything now:** <#1450000001660944384>.",
     "",
     "- 📁 **Folder:** `~/Github/example-org/os`. Your pick, `example-org-os`, is an old copy.",
     "- 🧹 **It builds:** the steps to erase one person from every place we store personal data. The do-not-contact record stays.",
@@ -699,7 +699,7 @@ describe("ordered steps after a time clause stay text", () => {
       "- 🗂️ **Card:** set to waiting, with the menu link and the exact retry command for the session that takes your answer.",
       "",
       "After you pick that option:",
-      "1. Open the npm link that arrives in <#1450000001073741824>. It lasts about 5 minutes.",
+      "1. Open the npm link that arrives in <#1450000001090519040>. It lasts about 5 minutes.",
       "2. Tick **Do not challenge for the next 5 minutes** and approve, so one tap should cover all 9.",
     ].join("\n");
     expect(gateOwnerQuestion(reply).kind).toBe("none");

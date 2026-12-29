@@ -172,7 +172,7 @@ What it does, in order (it is safe to run again; it never overwrites existing co
    exists with different content is kept; compare it by hand.
 5. Runs `kit/install.sh`: the `mc` tools in `~/.local/bin`, the dashboard files in `MC_DIR`, the kit timers.
 6. With `--voice`: downloads the Kokoro model files to `KOKORO_DIR` (default `~/Github/tools/kokoro-tts`) and makes
-   its Python venv (GPU build of onnxruntime when `nvidia-smi` exists). Whisper runs through `uv run`.
+   its Python venv (GPU build of onnxruntime when `nvidia-smi` exists). The speech-to-text server runs through `uv run`.
 7. Runs the self-tests: `bun test`, the typecheck and `kit/test.sh` (fixture data only). `--skip-tests` skips them.
 8. With `--enable`: `systemctl --user enable --now` for the bot (and speech units with `--voice`) and the kit
    timers. Without it, nothing starts.
@@ -370,7 +370,9 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
    few seconds per reply on a modern CPU).
 2. Speech to text: `omp-whisper.service` runs `scripts/whisper_server.py` with **Cohere Transcribe 2.0**
    (`Q4_K_M` GGUF on transcribe.cpp; Vulkan GPU, about 1.4 GB VRAM, else CPU). The service downloads the model
-   (1.4 GB) at first start. If it fails, the bot uses faster-whisper `small` once per file. Socket:
+   (1.4 GB) at first start. There is no second engine: if the service is
+   down, the bot waits up to 60 s for it. Then it says that it could not transcribe the voice message; in a voice
+   call it writes the failure to the bot log only. After 3 model errors in a row the service restarts itself. Socket:
    `$XDG_RUNTIME_DIR/omp-whisper.sock`.
 3. Text to speech: `omp-tts.service` runs `scripts/tts_server.py` with **Kokoro** (`kokoro-v1.0.onnx`,
    `voices-v1.0.bin`, voice `af_heart`) on onnxruntime (CUDA provider first, CPU fallback). Socket:

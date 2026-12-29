@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { messageProvenance, speakerId, turnSource } from "../../src/security/policy.ts";
 import { OWNER_ID } from "../../src/config.ts";
 
-const BOT = "1450000000029360128";
+const BOT = "1450000000046137344";
 describe("bot-author-verify", () => {
   test("bot/app id author is not the owner", () => {
     expect(turnSource(BOT)).toEqual({ kind: "bridge", reason: `unverified author id ${BOT}` });

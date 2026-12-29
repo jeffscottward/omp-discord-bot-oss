@@ -680,12 +680,12 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, includes clickable <#channelId> links, and avoids answered drops while deduping identical open batches", () => {
     const now = Date.UTC(2026, 11, 14, 15, 5, 0);
-    const idA = "1450000001572864000";
-    const idB = "1450000001577058304";
-    const idC = "1450000001581252608";
-    const idD = "1450000001585446912";
+    const idA = "1450000001589641216";
+    const idB = "1450000001593835520";
+    const idC = "1450000001598029824";
+    const idD = "1450000001602224128";
     const many = Array.from({ length: 30 }, (_, i) => ({
-      channelId: String(1450000001589641216n + BigInt(i)),
+      channelId: String(1450000001606418432n + BigInt(i)),
       name: `rig-github-ch-${i}`,
       detail: `Long card title for channel ${i} explaining why cleanup is unsure · rig, 72h: no final report yet`,
     }));
@@ -732,7 +732,7 @@ describe("cleanup", () => {
 
     const store = new AskStore();
     const prev = store.create(
-      "1450000000037748736",
+      "1450000000054525952",
       [{ id: "idle-archive", question: "Which of these idle channels may I archive (and close their Herdr tabs when idle)?", options: ["old-ch", "None, keep all"], multi: true }],
       now - 86_400_000,
     );
@@ -741,7 +741,7 @@ describe("cleanup", () => {
     expect(findAnswered(b1, store.answeredQuestions(7 * 86_400_000, now), now)).toBeNull();
     expect(dropRepeatedQuestions([b1], store.openSets(undefined, now), store.answeredSets()).keep).toHaveLength(1);
 
-    const open = store.create("1450000000037748736", [b1], now);
+    const open = store.create("1450000000054525952", [b1], now);
     store.recordMessage(open.setId, 0, "m-open");
     const dup = dropRepeatedQuestions([b2], store.openSets(undefined, now), store.answeredSets());
     expect(dup.keep).toHaveLength(0);
@@ -755,8 +755,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock renders clickable <#channelId> links end-to-end with clean button labels, single-message budget, and working answer matching", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const id1 = "1450000001593835520";
-    const id2 = "1450000001598029824";
+    const id1 = "1450000001610612736";
+    const id2 = "1450000001614807040";
     const block = buildIdleArchiveAskBlock(
       [
         { channelId: id1, name: "🤖-3", detail: "rig, 52h: agent idle" },
@@ -800,7 +800,7 @@ describe("cleanup", () => {
 
     // Answer selection, answersText, recoverLine, and numeric plainPick all keep working.
     const store = new AskStore();
-    const set = store.create("1450000000037748736", [q], now);
+    const set = store.create("1450000000054525952", [q], now);
     const answered = store.answer(AskStore.customId(set.setId, 0), ["0"], now + 1000);
     expect(typeof answered).toBe("object");
     if (typeof answered === "object") {
@@ -812,7 +812,7 @@ describe("cleanup", () => {
 
     // Max 23-channel batch with long details still fits inside ONE Discord message (<= 2000 chars).
     const maxBatch = Array.from({ length: MAX_IDLE_ARCHIVE_CHANNELS }, (_, i) => ({
-      channelId: String(1450000001623195648n + BigInt(i)),
+      channelId: String(1450000001639972864n + BigInt(i)),
       name: `🤖-ch-${i}`,
       detail: `Very long card title number ${i} about idle channel review · omarchy-rig, 120h: no final report yet`,
     }));
@@ -834,8 +834,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock falls back safely on invalid/dead IDs, disambiguates duplicate fallbacks, and sanitizes untrusted detail", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const liveId = "1450000001602224128";
-    const deadId = "1450000001606418432";
+    const liveId = "1450000001619001344";
+    const deadId = "1450000001623195648";
     setMentionCheck((id) => id === liveId);
 
     const block = buildIdleArchiveAskBlock(
@@ -843,7 +843,7 @@ describe("cleanup", () => {
         {
           channelId: liveId,
           name: "live-ch",
-          detail: "Fix `code` *bold* <#1450000001627389952> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
+          detail: "Fix `code` *bold* <#1450000001644167168> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
         },
         { channelId: deadId, name: "##  🤖-3\nnext", detail: "   (recommended)  " },
         { channelId: "200", name: "🤖-3", detail: "https://omarchy-rig.example-tailnet.ts.net/reports/x" },

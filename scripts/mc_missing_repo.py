@@ -45,7 +45,7 @@ DEFAULT_REMOTE_HOSTS = tuple(
     h.strip() for h in (os.environ.get("MC_MISSING_REPO_SSH_HOSTS", "omarchy-mac")).split(",") if h.strip()
 )
 DEFAULT_SSH_TIMEOUT_S = 8.0
-CHIEF_ID = "1450000000037748736"
+CHIEF_ID = "1450000000054525952"
 LEDGER_NAME = "autogrind-missing-repo.json"
 LEDGER_LOCK_NAME = "autogrind-missing-repo.lock"
 CATALOG_CACHE_NAME = "missing-repo-catalog.json"
@@ -1285,8 +1285,11 @@ def missing_repo_due(
     open_ids = open_menu_ids(asks_path)
     asks_unreadable = open_ids is None
     open_set = open_ids if open_ids is not None else set()
-    stack_of = ctx.get("stackOf") or (lambda c: str(c.get("stack") or c.get("area") or ""))
+    own_stack = ctx.get("stackOf") or (lambda c: str(c.get("stack") or c.get("area") or ""))
     holds = set(ctx.get("holds") or ())
+
+    def stack_of(c: dict) -> str:  # a unit-example-org-* card is in the stack infra, and its repo is the one of example-org
+        return mc_stack_repos.routing_stack(c, own_stack(c))
 
     def _task_text(c: dict) -> str:
         if not task_path_fn:
@@ -2112,7 +2115,7 @@ def release_defaulted_asks(cards, led, resolve_fn, stacks, *, stack_of=None, hol
     by_id = {c.get("id"): c for c in cards or () if isinstance(c, dict) and c.get("id")}
     for cid, entry in list((led or {}).items()):
         c = by_id.get(cid)
-        stack = (stack_of(c) if stack_of else str(c.get("stack") or c.get("area") or "")) if c else ""
+        stack = mc_stack_repos.routing_stack(c, stack_of(c) if stack_of else str(c.get("stack") or c.get("area") or "")) if c else ""
         if stack not in stacks or not _waits_on_own_menu(c, entry) or _card_manually_held(c, holds):
             continue
         try:

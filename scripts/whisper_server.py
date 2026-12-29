@@ -51,17 +51,30 @@ os.chmod(path, 0o600)
 srv.listen(4)
 print(f"ready device={device} socket={path}", flush=True)
 
-while True:
+# About the clip (InvalidArgument: shorter than about 0.1 s), not about the model.
+CLIP_ERRORS = (transcribe_cpp.InvalidArgument, transcribe_cpp.InputTooShort, transcribe_cpp.InputTooLong, transcribe_cpp.OutputTruncated)
+model_errors = 0  # in a row
+while model_errors < 3:
     conn, _ = srv.accept()
     with conn:
+        in_model = False
         try:
             audio_path = conn.makefile().readline().strip()
             pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", audio_path, "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
                                  check=True, capture_output=True, timeout=60).stdout
             audio = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
             # "clean" drops "um" and repeated words. Silence and noise give "".
+            in_model = True
             text = session.run(audio, language="en", transcript_style="clean").text
+            model_errors = 0
             reply = {"text": text.strip(), "device": device}
         except Exception as e:  # report the class only
             reply = {"error": type(e).__name__}
-        conn.sendall((json.dumps(reply) + "\n").encode())
+            if in_model and not isinstance(e, CLIP_ERRORS):
+                model_errors += 1
+        try:
+            conn.sendall((json.dumps(reply) + "\n").encode())
+        except OSError:  # the client is gone; keep serving the others
+            pass
+# The model is broken (for example a GPU reset). systemd starts the service again, on the CPU when the GPU stays away.
+raise SystemExit("3 model errors in a row")

@@ -231,7 +231,7 @@ import {
   stripBoardAges,
   toActionRows,
 } from "./main/board-helpers.ts";
-import { blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, MC_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, repairRefs, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setFoldSource, setOpenMenuSource, setRefExpander } from "./board/queued.ts";
+import { blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, MC_BIN, ITEMS_FILE, gateMenus, markQueued, messageIdOf, parseCards, QUEUED_BY, repairRefs, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setFoldSource, setGateMenuSource, setOpenMenuSource, setRefExpander, staleAnswerNotice } from "./board/queued.ts";
 import type { Actor } from "xstate";
 import type { mirrorPaneMachine } from "./machines/mirror-pane.machine.ts";
 import { isTestRuntime, turboHub, turboLog, turboState, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";
@@ -2311,7 +2311,7 @@ async function handleAutoReverse(i: ButtonInteraction): Promise<void> {
   await ackStored(() => i.deferUpdate(), null, `auto-decide reverse ${id}`, log);
   const c = asks.closedSet(id);
   const card = c?.card ?? entries[0]!.card;
-  const questions: AskQuestion[] = c?.questions ?? entries.map((e, n) => ({ id: `rev${n + 1}`, question: e.question, options: [...(e.options?.length ? e.options : [`Keep: ${e.choice}`]).filter((o) => !isOtherOption(o)), "✏️ Other (type or dictate a reply)"], multi: false }));
+  const questions: AskQuestion[] = (c?.questions ?? entries.map((e, n) => ({ id: `rev${n + 1}`, question: e.question, options: [...(e.options?.length ? e.options : [`Keep: ${e.choice}`]).filter((o) => !isOtherOption(o)), "✏️ Other (type or dictate a reply)"], multi: false }))).map((q) => ({ ...q, reversed: true }));
   // The notice turn goes where the answer turn went (relay first), so resolve the anchor before the set is forgotten.
   const resolved = await answerAnchor(c ? id : undefined, i.message, questions[0]?.question ?? "");
   if (c) {
@@ -4834,8 +4834,9 @@ async function handleTurn(
   // A job restored after a restart was marked when it first arrived. markQueued never throws.
   // Ask answers (menuIds) carry bot-written question text, so only the owner's own words are scanned.
   if (!asOwner?.restored && !asOwner?.noMarkQueued) {
-    const movedCards = await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [text]), { log, expand: true });
+    const movedCards = await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [text]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(text) });
     if (movedCards.length) trackCardLifecycle(movedCards, "answer");
+    text += staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]);
   }
   const preview = jobPreview(text);
   let startedAt: number | undefined;
@@ -5508,6 +5509,7 @@ const answeredMenus = (): Map<string, string> => new Map([...answeredMenuIds(ASK
 setAnswerSource(answeredMenus);
 const openMenuIds = (): Set<string> => new Set([...openMenuMsgIds(ASKS_FILE), ...asks.openFolded()]); // a card that links a folded duplicate waits too
 setOpenMenuSource(openMenuIds); // card ux-answer-moves-card: a card still waiting on another open menu stays
+setGateMenuSource(() => gateMenus(ASKS_FILE)); // card gate-note-changed-after-menu
 client.once(Events.ClientReady, () => setTimeout(renameStackThreads, 15_000));
 // Card firstmate-channel-declutter (owner 2026-11-20): every hour remove Chief clutter the bot posted
 // (/usage, terminal replies, reminders, rate-limit notices at once; restart, secret-receipt and account-limit notices after 24 h).
@@ -6411,7 +6413,7 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   createChannel: async () => {
     const mc = CHIEF_CHANNEL_ID ? await client.channels.fetch(CHIEF_CHANNEL_ID).catch(() => null) : null;
     const guild = await client.guilds.fetch(GUILD_ID);
-    const parent = (mc && "parentId" in mc && mc.parentId) ? mc.parentId : "1450000000285212672";
+    const parent = (mc && "parentId" in mc && mc.parentId) ? mc.parentId : "1450000000301989888";
     const position = mc && "position" in mc && typeof mc.position === "number" ? mc.position + 1 : undefined;
     const ch = await guild.channels.create({
       name: FINISHED_JOBS_CHANNEL_NAME,
@@ -7213,8 +7215,8 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
     if (copied.length) attachments = copied;
   }
   void msg.react("🧭").catch(() => {});
-  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
-  runCopy(msg, copy, `stack ${s.name}`, body, attachments, asOwner);
+  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) });
+  runCopy(msg, copy, `stack ${s.name}`, body + staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]), attachments, asOwner);
   if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to Chief (the router), not the stack thread
   return true;
 }
@@ -7293,8 +7295,8 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
     if (copied.length) attachments = copied;
   }
   void msg.react("🧭").catch(() => {});
-  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
-  runCopy(msg, copy, `job ${job.id}`, body, attachments, asOwner);
+  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) });
+  runCopy(msg, copy, `job ${job.id}`, body + staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]), attachments, asOwner);
   if (!asOwner?.auto) lastOwnerChannelId = msg.channelId;
   return true;
 }
@@ -7369,7 +7371,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.mcClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000796917760): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000813694976): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7598,7 +7600,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000486539264): delete the recorded
+ * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000503316480): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */

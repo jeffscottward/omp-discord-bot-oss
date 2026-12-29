@@ -13,7 +13,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 MC = os.path.join(HERE, "..", "kit", "bin", "mc")
-G = "1450000000016777216"
+G = "1450000000033554432"
 AUTO = f"https://discord.com/channels/{G}/111/900000000000000001"
 TURN = f"https://discord.com/channels/{G}/222/900000000000000002"
 MENU = f"https://discord.com/channels/{G}/111/900000000000000003"

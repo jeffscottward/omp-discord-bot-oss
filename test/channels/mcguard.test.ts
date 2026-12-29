@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { appGuardDelete, assertNotChiefDelete, boardDelete, mcDeleteBlocked, guardRest, ownerDelete } from "../../src/channels/mcguard.ts";
 
-const MC = "1450000000037748736";
+const MC = "1450000000054525952";
 const OTHER = "1111111111111111111";
 
 function fakeRest() {

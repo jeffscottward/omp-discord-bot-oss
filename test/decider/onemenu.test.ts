@@ -8,8 +8,8 @@ import { closeMoves, findMoves, menuUrl, movedLine, ONE_MENU_WINDOW_MS, question
 
 // Card ux-one-menu-per-card: real pairs from asks.json (UX audit 11-12).
 const INCOME = "Income sleeve is built, NOT armed. Only put credit spreads have a size (max loss about 1.7% NLV per trade, 5% NLV in total). Arm it?";
-const STACK = "1450000000243269632"; // trading stack thread
-const JOB = "1450000000612368384"; // the card's job channel
+const STACK = "1450000000260046848"; // trading stack thread
+const JOB = "1450000000629145600"; // the card's job channel
 // The AskStore block below mixes fixture timestamps with default Date.now() arguments (openSets, answeredSets,
 // prune). A hard-coded 2026-11-10 fixture went stale after the 7-day ASK_TTL_MS: prune() expired the set on every
 // default-now read. Keep the fixture anchored to the real clock so the test stays deterministic at any date.
@@ -114,8 +114,8 @@ test("stillMovable: checked again right before a move", () => {
 });
 
 test("menuUrl and the moved line", () => {
-  const url = menuUrl("1450000000016777216", JOB, "m-new");
-  expect(url).toBe(`https://discord.com/channels/1450000000016777216/${JOB}/m-new`);
+  const url = menuUrl("1450000000033554432", JOB, "m-new");
+  expect(url).toBe(`https://discord.com/channels/1450000000033554432/${JOB}/m-new`);
   expect(movedLine(url)).toBe(`-# ↪️ Moved: ${url}`);
 });
 

@@ -155,12 +155,12 @@ describe("Ogg Opus container", () => {
 /**
  * The receive half without needing a person to talk: real speech is synthesized, split into the
  * Opus packets Discord would deliver, put back together by our muxer and transcribed by the same
- * local Whisper server voice mode uses. Skipped when the two GPU services are not running.
+ * local speech server voice mode uses. Skipped when the two GPU services are not running.
  */
 describe("voice input pipeline", () => {
   const live = existsSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-tts.sock")) && existsSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-whisper.sock"));
 
-  test.skipIf(!live)("spoken words survive packets → Ogg → Whisper", async () => {
+  test.skipIf(!live)("spoken words survive packets → Ogg → text", async () => {
     const said = "Please restart the trading dashboard and show me the open positions.";
     const tts = await synthesize(said);
     expect(tts).not.toBeNull();

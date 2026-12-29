@@ -127,7 +127,7 @@ DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-exampleorg": ("ExampleOrgAltAI/example-org-os", "main"),
 }
 
-# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001111490560):
+# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001128267776):
 # "We should be defaulting to doing work on the boat servers." In auto mode an unmapped repo with a GitHub origin
 # goes to this generic Boat environment (the account default, `base`). It needs its own GitHub hosts file
 # (gh_hosts_path(env)); without it the job stays local and the reason names the missing file.
@@ -1708,7 +1708,7 @@ def rig_chief_sync_local_reason(
     kind = rig_chief_sync_kind(card=card, task_text=task_text)
     return _format_rig_chief_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001438646272):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001455423488):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -2218,7 +2218,7 @@ def git_remote_urls(cwd: str) -> dict[str, list[str]]:
 # Card boat-gitlab-tunnel: GitLab-origin repos may run on Boat through a reverse tunnel to the rig GitLab.
 # Default OFF until the owner approves the per-job token design and the live e2e passes (security gate).
 GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
-# Owner pick 2026-11-27 (https://discord.com/channels/1450000000016777216/1450000001178599424/1450000001182793728):
+# Owner pick 2026-11-27 (https://discord.com/channels/1450000000033554432/1450000001195376640/1450000001199570944):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("MC_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
 # Card boat-exampleorg-stale-gitlab: rig GitLab projects that are only a copy of a GitHub repo (work merges on GitHub).
@@ -2410,7 +2410,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001195376640:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001212153856:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or mc-spawn --boat-only) never falls back to the rig.
 # mc-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, mc-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and mc-boatguard (mc-tick, every minute) closes a boat-only job that runs on the rig.
@@ -3119,6 +3119,28 @@ def hms_match_ms(m: re.Match, now_ms: int) -> int:
     return now_ms + ((h * 60 + mi + 2) * 60 + s) * 1000
 
 
+# Card boat-exit-at-start-1228: the error is often the last line but three, after 20 lines of MCP noise, and a receipt or a
+# card note is cut before it. So the cause names it first. `{"error":"ssh command exited ...` is boat's own end line.
+API_ERROR_RE = re.compile(r'^[^\w\n]*(\d{3}) (\{.*"type":\s*"error".*\})\s*$')
+PLAIN_ERROR_RE = re.compile(r"^[^\w\n]*((?:fatal |uncaught )?error: .+|Model .+ not found.*)$", re.I)
+
+
+def start_error(output: str) -> tuple[str, str]:
+    """(kind, one line) of the last error OMP printed: ("not_found_error", "404 not_found_error (model: claude-x)") for a
+    provider answer, ("", text) for another error line, ("", "") when there is none."""
+    for ln in reversed(_clean(output).splitlines()[-40:]):
+        if m := API_ERROR_RE.match(ln):
+            try:
+                err = json.loads(m.group(2)).get("error") or {}
+                kind, text = str(err.get("type") or ""), str(err.get("message") or "")
+            except (ValueError, AttributeError):
+                continue
+            return kind, redact(f"{m.group(1)} {kind} ({text})")[:200]  # no colon: "authentication_error: x" reads as a secret
+        if m := PLAIN_ERROR_RE.match(ln):
+            return "", redact(m.group(1).strip())[:200]
+    return "", ""
+
+
 def classify_no_receipt(elapsed_s: float, output: str) -> tuple[str, str]:
     """Why a run ended without a receipt: ("quota"|"fast"|"slow", one-line cause). Quota only on a fast exit.
     The banner search uses the cleaned (not redacted) last 40 lines, so redaction can never hide it; only the
@@ -3128,9 +3150,11 @@ def classify_no_receipt(elapsed_s: float, output: str) -> tuple[str, str]:
         pass
     if m and elapsed_s < FAST_EXIT_S:
         return "quota", f"Antigravity quota reached in the sandbox: {m.group(1).strip()[:160]}"
+    kind, err = start_error(output)
+    err = f"; error: {err}" if err and (kind or elapsed_s < FAST_EXIT_S) else ""  # a long job's own output has "error:" lines
     if elapsed_s < FAST_EXIT_S:
-        return "fast", f"omp exited after {int(elapsed_s)} s (< {FAST_EXIT_S} s) without /tmp/mc-boat-receipt.json"
-    return "slow", f"omp exited after {int(elapsed_s)} s without /tmp/mc-boat-receipt.json"
+        return "fast", f"omp exited after {int(elapsed_s)} s (< {FAST_EXIT_S} s) without /tmp/mc-boat-receipt.json{err}"
+    return "slow", f"omp exited after {int(elapsed_s)} s without /tmp/mc-boat-receipt.json{err}"
 
 
 def record_fast_fail(fast: bool, path: str | None = None, now_ms: int = 0, reset: bool = False) -> int:
@@ -3192,7 +3216,7 @@ def write_auto_boat_off(token: str, until_ms: int, why: str, path: str | None = 
       longer quota reset). True only when the old flag had ended, the token changed, or it is AUTO_EXTEND_MIN_MS later.
     A new flag is created with os.link, so a manual flag written meanwhile without the lock is never overwritten.
     Same lock as clear_auto_boat_off, so a clear never removes a flag that was just extended."""
-    # Owner 2026-11-25 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001094713344):
+    # Owner 2026-11-25 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001111490560):
     # Model-quota / fast-fail auto pauses no longer write boat.off unless MC_BOAT_AUTO_OFF=1; per-lane pauses apply.
     # Owner 2026-12-08 (card fm-spawn-rig-default-mac-overflow): Boat billing depletion (AUTO_BILLING_TOKEN) is a
     # platform-level credit exhaustion (`canStart: false`), so it always writes boat.off until the billing cycle resets.
@@ -3529,7 +3553,7 @@ def sync_boat_billing(
     return {"action": "blocked_other", "billing": info}
 
 # ---------------------------------------------------------------- Boat Claude lane (card boat-claude-login-bundle)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001019215872): Claude on
+# Owner 2026-11-22 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001035993088): Claude on
 # Boat with a SEPARATE Anthropic grant, the isolated OMP profile `boat-anthropic` (never the rig's main agent.db).
 # Refresh-token rotation: many sandboxes that each hold the refresh token would rotate it and log each other out. So the
 # rig is the only refresher: a sandbox gets the access token only (refresh = ""), and the rig refreshes the profile under
@@ -3546,6 +3570,10 @@ class ClaudeLoginError(RuntimeError):
     """The profile has no login that can give a Claude bundle (none stored, expired, or its refresh failed)."""
 
 
+class ClaudeModelRefusedError(ClaudeLoginError):
+    """A login of the profile works but has no access to the model of the job, and no other login can take the job now."""
+
+
 class ClaudeRefreshBusyError(RuntimeError):
     """Raised when a Claude token refresh is needed while another Boat Claude sandbox still uses the active token."""
 # Claude limit text as OMP prints it (only on a fast exit, like the Antigravity banner).
@@ -3557,8 +3585,8 @@ def is_claude_model(model: str | None) -> bool:
     return str(model or "").startswith("anthropic/")
 
 
-# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000016777216/1450000000037748736/
-# 1450000001216348160): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000033554432/1450000000054525952/
+# 1450000001233125376): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -3914,6 +3942,7 @@ def build_claude_bundle(ttl_s: int, omp_bin: str | None = None, profile: str | N
         used_up: dict[str, int] | None = None
         refreshed: set[str] = set()
         failed: dict[str, str] = {}  # key -> reason: a login whose refresh failed is skipped for this start
+        refused: dict[str, str] = {}  # key -> reason: a login without access to the model; another login may have it
         for _ in range(6):  # bounded: one export per plan step, one refresh per login
             p = run([omp_bin, "--profile", prof, "auth", "export"], capture_output=True, text=True, timeout=60)
             if p.returncode != 0:
@@ -3922,14 +3951,19 @@ def build_claude_bundle(ttl_s: int, omp_bin: str | None = None, profile: str | N
             accounts, why = claude_accounts_from_export(p.stdout)
             if accounts is None:
                 break
+            no_access = refused_claude_accounts(model, now)
+            refused = {a["key"]: f"account {a['label']} has no access to {_model_id(model)}" for a in accounts if a["key"] in no_access}
             live = live_claude_by_account(now, ledger, exclude_sandbox)
             if used_up is None:  # one usage read per start
                 used_up = _claude_used_up(accounts, model, omp_bin, prof, now, run, live)
-            kind, acct, why, until = plan_claude_account(accounts, now, need, used_up, live, skip=failed)
+            kind, acct, why, until = plan_claude_account(accounts, now, need, used_up, live, skip={**failed, **refused})
             if kind == "use" and acct is not None:
                 if record_sandbox:
                     _append_claude_token_event(ledger or BOAT_LEDGER, record_sandbox, now, int(ttl_s), acct["key"])
                 return _claude_bundle_bytes(acct)
+            if refused and kind != "refresh":  # not "used up" or "busy": the refused login still runs other models
+                raise ClaudeModelRefusedError(f"no Claude bundle from profile {prof}: "
+                                              + "; ".join([*refused.values(), *failed.values(), why]))
             if kind == "limited" and failed:  # a login whose refresh failed is a login problem, not a used-up pool
                 raise ClaudeLoginError(f"no Claude bundle from profile {prof}: {'; '.join(failed.values())}")
             if kind == "limited":
@@ -4200,11 +4234,20 @@ BILLING_RIG_NEED = "Boat fallback: usage_depleted (Boat has no paid time left)"
 BILLING_MOVED = "billing-moved"  # ledger event: the job left Boat because Boat has no paid time left
 
 
+# Card boat-exit-at-start-1228: ledger event of a job that OMP ended seconds after its start on Boat, before any work.
+START_MOVED = "start-moved"
+
+
+def start_moved_state(model: str | None) -> str:
+    """Counter file of the `start-moved` jobs in a row, one for Claude and one for Antigravity models."""
+    return os.path.join(STATE, f"boat-start-moved-{'claude' if is_claude_model(model) else 'antigravity'}.json")
+
+
 def moved_panes(ledger: str | None = None) -> set[tuple[str, str]]:
     """{(card, pane)} of the Boat jobs that left Boat through no fault of their own; their worker starts them again."""
     import mc_mac
 
-    return {p for ev in (LOGIN_MOVED, BILLING_MOVED) for p in mc_mac.ledger_panes(ev, ledger or BOAT_LEDGER)}
+    return {p for ev in (LOGIN_MOVED, BILLING_MOVED, START_MOVED) for p in mc_mac.ledger_panes(ev, ledger or BOAT_LEDGER)}
 # {"untilMs", "why", "noLogin"}: its own file, because a longer quota pause in BOAT_CLAUDE_LANE would hide a login failure.
 BOAT_LOGIN_FAILED = os.path.join(STATE, "boat-claude-login-failed.json")
 
@@ -4249,21 +4292,91 @@ def _login_failed(now_ms: int) -> dict:
         return {}
 
 
-def boat_claude_login_down(now_ms: int | None = None) -> str | None:
+# Card boat-exit-at-start-1228 (2026-12-28): from 18:41 the API answered `404 not_found_error: model: claude-opus-...` to
+# Boat's one enabled login for every Opus model, while Sonnet worked and `omp models` still listed Opus. Metadata cannot
+# show that, so a refused start is the proof. Account "*" = no login of the profile can take the model now. {"refused"|"told": {"<account key>|<model id>": ms}}: no email, no token.
+BOAT_MODEL_REFUSED = os.path.join(STATE, "boat-claude-model-refused.json")
+MODEL_REFUSED_ALERT_MS = 24 * 3600_000
+
+
+def _model_id(model: str | None) -> str:
+    return str(model or "").split("/", 1)[-1].split(":", 1)[0]
+
+
+def claude_model_refused(elapsed_s: float, output: str, model: str) -> bool:
+    """True when a Claude run ended at its start because the login has no access to the model of the job."""
+    kind, text = start_error(output)
+    return (elapsed_s < FAST_EXIT_S and is_claude_model(model) and kind == "not_found_error"
+            and text.endswith(f"(model: {_model_id(model)})"))
+
+
+def _model_refusals() -> dict[str, dict[str, int]]:
+    try:
+        with open(BOAT_MODEL_REFUSED, encoding="utf-8") as f:
+            st = json.load(f)
+        return {part: {str(k): int(v) for k, v in st[part].items()} for part in ("refused", "told")}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {"refused": {}, "told": {}}
+
+
+def refused_claude_accounts(model: str | None, now_ms: int) -> set[str]:
+    """Keys of the logins that refused `model` less than CLAUDE_PAUSE_MIN ago ("*" too). After that, one start tries again."""
+    end = f"|{_model_id(model)}"
+    return {k[:-len(end)] for k, at in _model_refusals()["refused"].items()
+            if k.endswith(end) and now_ms - at < CLAUDE_PAUSE_MIN * 60_000}
+
+
+def mark_claude_model_refused(account: str | None, model: str, now_ms: int) -> bool:
+    """Record that this login has no access to `model`; when every enabled login refused it, also "*". True when the owner
+    was not told in the last 24 hours."""
+    import fcntl
+
+    key = f"{account or 'unknown'}|{_model_id(model)}"
+    os.makedirs(os.path.dirname(BOAT_MODEL_REFUSED), exist_ok=True)
+    with open(BOAT_MODEL_REFUSED + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        st = _model_refusals()
+        new = now_ms - st["told"].get(key, 0) >= MODEL_REFUSED_ALERT_MS
+        st["refused"][key] = now_ms
+        if new:
+            st["told"][key] = now_ms
+        end, since = f"|{_model_id(model)}", now_ms - CLAUDE_PAUSE_MIN * 60_000
+        n = sum(k.endswith(end) and at > since and not k.startswith("*") for k, at in st["refused"].items())
+        logins = claude_login_rows(boat_claude_db())  # None = not readable: the next start asks the login export
+        if logins is not None and n >= sum(r["ok"] for r in logins):
+            st["refused"][f"*{end}"] = st["told"][f"*{end}"] = now_ms  # the alert for this login says it too
+        tmp = f"{BOAT_MODEL_REFUSED}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(tmp, BOAT_MODEL_REFUSED)
+    return new
+
+
+def boat_claude_model_down(model: str | None, now_ms: int) -> str | None:
+    """Why no login of the profile can run `model` now, else None. Decided when a start was refused, so a login that is
+    disabled later never counts against the others; a new sign-in through claude-login-watch clears the record."""
+    if is_claude_model(model) and "*" in refused_claude_accounts(model, now_ms):
+        return f"login: no Claude login on Boat has access to {_model_id(model)}"
+    return None
+
+
+def boat_claude_login_down(now_ms: int | None = None, model: str | None = None) -> str | None:
     """Why a Boat job cannot get a Claude login now, else None: the profile holds no enabled login (this ends by itself
-    after a sign-in), or every login failed in mc-boat-worker less than CLAUDE_PAUSE_MIN ago (mark_boat_login_failed).
+    after a sign-in), or every login failed in mc-boat-worker less than CLAUDE_PAUSE_MIN ago (mark_boat_login_failed), or
+    (with `model`) no login has access to that model.
     A profile that cannot be read is no proof: the start goes on and mc-boat-worker decides."""
     why = _no_enabled_login()
     if why:
         return why
-    st = _login_failed(int(time.time() * 1000) if now_ms is None else now_ms)
-    return None if not st or st.get("noLogin") else str(st.get("why") or "login: failed")
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    st = _login_failed(now)
+    return str(st.get("why") or "login: failed") if st and not st.get("noLogin") else boat_claude_model_down(model, now)
 
 
 def rig_without_login(env: str | None, why: str, model: str | None) -> tuple[str | None, str]:
     """mc-spawn's route with the login checked: no Boat env for a Claude job that would find no login there. (The lane
     pick already moved the job to another open model when there is one.)"""
-    down = boat_claude_login_down() if env and is_claude_model(model) else None
+    down = boat_claude_login_down(model=model) if env and is_claude_model(model) else None
     return (None, f"{why}; Boat has no Claude login ({down}) -> rig") if down else (env, why)
 
 
@@ -4280,14 +4393,15 @@ def mark_boat_login_failed(why: str, now_ms: int) -> bool:
 
 
 def clear_boat_login_failed() -> None:
-    try:
-        os.unlink(BOAT_LOGIN_FAILED)
-    except FileNotFoundError:
-        pass
+    for path in (BOAT_LOGIN_FAILED, BOAT_MODEL_REFUSED):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
 
 
-# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/
-# 1450000001124073472): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
+# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000033554432/1450000000054525952/
+# 1450000001140850688): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
 # sandbox's fast limit exit (also a short 429) still pauses the lane at once; mc-autogrind then re-reads the profile's
 # real usage (`omp --profile boat-anthropic usage`) and lifts a pause that no exhausted account supports.
 def claude_pool_state(doc: dict | None, model: str = "") -> tuple[int, int, int | None] | None:

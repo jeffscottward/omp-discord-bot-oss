@@ -771,6 +771,13 @@ class TestReadOnlyResearchGitLab(unittest.TestCase):
         # Real bash execution in temp HOME: lockdown scrubs prior GitHub helper cleanly, then vm_git_config_script
         # installs the loopback GitLab helper; running lockdown AFTER vm_git_config_script would fail (proves check is live).
         with tempfile.TemporaryDirectory() as fake_home:
+            # Its own `gh`: in a job on the Mac, the `gh` of the PATH runs on the rig, and the real `gh auth logout`
+            # of the lockdown logged the rig out of GitHub (2026-12-28). ~/.local/bin is first in the lockdown's PATH.
+            fake_gh = os.path.join(fake_home, ".local", "bin", "gh")
+            os.makedirs(os.path.dirname(fake_gh))
+            with open(fake_gh, "w") as f:
+                f.write('#!/bin/sh\necho "$*" >> "$HOME/gh.log"\n[ "$2" != status ]\n')
+            os.chmod(fake_gh, 0o755)
             env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "HOME": fake_home,
@@ -787,6 +794,8 @@ class TestReadOnlyResearchGitLab(unittest.TestCase):
             ) + "\n"
             r1 = subprocess.run(["bash", "-lc", local_lockdown], env=env, capture_output=True, text=True)
             self.assertEqual(r1.returncode, 0, r1.stderr)
+            with open(os.path.join(fake_home, "gh.log")) as f:
+                self.assertEqual(f.read(), "auth logout -h github.com\nauth status\n")
             self.assertFalse(os.path.exists(os.path.join(fake_home, ".netrc")))
             r2 = subprocess.run(
                 ["bash", "-lc", g.vm_git_config_script(18081, "grp/box-e2e")], env=env, capture_output=True, text=True

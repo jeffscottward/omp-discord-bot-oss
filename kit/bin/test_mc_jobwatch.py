@@ -46,9 +46,9 @@ class TestMcJobwatch(unittest.TestCase):
 
     def test_tab_thread_is_a_dedicated_channel(self):
         """Card desktop-medic: a permanent tab thread needs no mirror sync; a fallback thread still does."""
-        row = {"machine": "rig", "paneId": "w1:p1", "tabId": "w1:t1", "channelId": "1450000001006632960", "threadOnly": True}
-        self.assertEqual(jw._dedicated_channel_for_pane([row], "w1:p1", None), ("1450000001006632960", True))
-        self.assertEqual(jw._dedicated_channel_for_pane([{**row, "tabThread": True}], "w1:p1", None), ("1450000001006632960", False))
+        row = {"machine": "rig", "paneId": "w1:p1", "tabId": "w1:t1", "channelId": "1450000001023410176", "threadOnly": True}
+        self.assertEqual(jw._dedicated_channel_for_pane([row], "w1:p1", None), ("1450000001023410176", True))
+        self.assertEqual(jw._dedicated_channel_for_pane([{**row, "tabThread": True}], "w1:p1", None), ("1450000001023410176", False))
 
     def test_paused_flag_skips_all_healing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -82,9 +82,9 @@ class TestMcJobwatch(unittest.TestCase):
             with open(os.path.join(p["receipts_dir"], "c-receipt.json"), "w", encoding="utf-8") as f:
                 json.dump({"tsMs": spawn_ts + 5000, "result": "failed"}, f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p1", "channelId": "1450000000994050048", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p1", "channelId": "1450000001010827264", "machine": "rig"}], f)
             with open(p["spawn_log_path"], "w", encoding="utf-8") as f:
-                f.write("channel: wB:p1 (Stuck Boat) -> 1450000000994050048: posted ok\n")
+                f.write("channel: wB:p1 (Stuck Boat) -> 1450000001010827264: posted ok\n")
 
             cmds: list[list[str]] = []
 
@@ -183,9 +183,9 @@ class TestMcJobwatch(unittest.TestCase):
             def fake_http(method, url, body=None, timeout=15.0):
                 http_calls.append((method, url, body))
                 if url.endswith("/mirror/ensure"):
-                    return 200, {"ok": True, "channelId": "1450000001006632960", "threadOnly": False, "synced": True, "pausedUntil": 0}
+                    return 200, {"ok": True, "channelId": "1450000001023410176", "threadOnly": False, "synced": True, "pausedUntil": 0}
                 if url.endswith("/health"):
-                    return 200, {"stacks": [{"stack": "vertex", "threadId": "1450000000247463936"}]}
+                    return 200, {"stacks": [{"stack": "vertex", "threadId": "1450000000264241152"}]}
                 if url.endswith("/post"):
                     return 200, {"id": "999"}
                 return 404, {}
@@ -196,16 +196,16 @@ class TestMcJobwatch(unittest.TestCase):
             self.assertTrue(res1["actions"][1]["stackNotified"])
             post_calls = [b for _, u, b in http_calls if u.endswith("/post")]
             self.assertEqual(len(post_calls), 2)
-            self.assertEqual(post_calls[0]["channel"], "1450000001006632960")
+            self.assertEqual(post_calls[0]["channel"], "1450000001023410176")
             self.assertIn("healed channel", post_calls[0]["text"])
-            self.assertEqual(post_calls[1]["channel"], "1450000000247463936")
-            self.assertIn("- 💬 **Job:** <#1450000001006632960>", post_calls[1]["text"])
+            self.assertEqual(post_calls[1]["channel"], "1450000000264241152")
+            self.assertIn("- 💬 **Job:** <#1450000001023410176>", post_calls[1]["text"])
             self.assertIn("- **Card:** ⚓", post_calls[1]["text"])
             self.assertNotIn("⚓ item:", post_calls[1]["text"])
             self.assertNotIn("card `c-heal`", post_calls[1]["text"])
             # Second tick after agents.json now has the channel: NO duplicate posts
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p9", "channelId": "1450000001006632960", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p9", "channelId": "1450000001023410176", "machine": "rig"}], f)
             http_calls.clear()
             res2 = jw.run_once(now_ms=now + 30_000, run_fn=fake_run, http_fn=fake_http, **p)
             self.assertEqual(res2["actions"], [])
@@ -441,8 +441,8 @@ class TestMcJobwatch(unittest.TestCase):
                 json.dump([{"id": "c-to", "s": "running", "job": "wB:p30"}, {"id": "c-500", "s": "running", "job": "wB:p31"}], f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
                 json.dump([
-                    {"paneId": "wB:p30", "channelId": "1450000000998244352", "machine": "rig"},
-                    {"paneId": "wB:p31", "channelId": "1450000001002438656", "machine": "rig"},
+                    {"paneId": "wB:p30", "channelId": "1450000001015021568", "machine": "rig"},
+                    {"paneId": "wB:p31", "channelId": "1450000001019215872", "machine": "rig"},
                 ], f)
 
             posts: list[str] = []
@@ -502,7 +502,7 @@ class TestMcJobwatch(unittest.TestCase):
             with open(p["items_path"], "w", encoding="utf-8") as f:
                 json.dump([{"id": "c-refused", "s": "running", "job": "wB:p40"}], f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p40", "channelId": "1450000001010827264", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p40", "channelId": "1450000001027604480", "machine": "rig"}], f)
 
             calls = 0
 

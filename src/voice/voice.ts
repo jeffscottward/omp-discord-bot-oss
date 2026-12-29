@@ -1,12 +1,16 @@
 // Voice messages → text (owner request 2026-10-13): transcribed locally with Cohere Transcribe 2.0
-// (scripts/whisper_server.py; faster-whisper in scripts/voice/transcribe.py is the backup), shown in the thread, and used as the owner's typed message.
-import { spawn } from "node:child_process";
+// (scripts/whisper_server.py), shown in the thread, and used as the owner's typed message. There is no second engine
+// (owner 2026-12-28, card remove-whisper-backup).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
 
-const REPO = join(import.meta.dir, "..", "..");
+/** How long to wait for a speech server that is down: a restart takes 20 s (RestartSec) plus the model load. */
+const SERVER_WAIT_MS = 60_000;
+
+/** The server gave no reply: no socket, connection refused, or it stopped during the request. */
+class ServerDown extends Error {}
 
 export function isVoice(a: { name: string; contentType?: string | null }): boolean {
   return /^audio\//.test(a.contentType ?? "") || /\.(ogg|oga|opus|m4a|mp3|wav)$/i.test(a.name);
@@ -30,24 +34,22 @@ export async function transcribe(url: string): Promise<string> {
 
 /**
  * Transcribe a local audio file (anything ffmpeg reads). The caller owns the file and must delete
- * it: no audio is kept after this returns. Returns "" when nothing was heard.
+ * it: no audio is kept after this returns. Returns "" when nothing was heard. Waits up to `waitMs` for a
+ * server that is down (service restart), counted from the first failed try, so a stop late in a long request gets
+ * the full wait too. An error that the server reports is not tried again.
  */
-export async function transcribeFile(file: string): Promise<string> {
-  // Warm server (scripts/whisper_server.py, model kept loaded); one-shot Whisper if it is down or fails.
-  const warm = await viaServer(file).catch(() => null);
-  if (warm !== null) return warm;
-  return await new Promise<string>((resolve, reject) => {
-    const child = spawn("uv", ["run", "--quiet", join(REPO, "scripts", "voice", "transcribe.py"), file], { stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
-    const t = setTimeout(() => child.kill("SIGKILL"), 5 * 60_000);
-    child.on("close", (code) => {
-      clearTimeout(t);
-      code === 0 ? resolve(out.trim()) : reject(new Error(`transcription failed: ${err.trim().split("\n").pop() ?? code}`));
-    });
-  });
+export async function transcribeFile(file: string, waitMs = SERVER_WAIT_MS): Promise<string> {
+  let deadline: number | null = null;
+  for (;;) {
+    try {
+      return await viaServer(file);
+    } catch (e) {
+      if (!(e instanceof ServerDown)) throw e;
+      deadline ??= Date.now() + waitMs;
+      if (Date.now() >= deadline) throw e;
+      await Bun.sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
+    }
+  }
 }
 
 function viaServer(file: string): Promise<string> {
@@ -55,14 +57,18 @@ function viaServer(file: string): Promise<string> {
     // Read on each call, so a test can point XDG_RUNTIME_DIR away from the live server's socket.
     const sock = connect(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-whisper.sock"));
     let buf = "";
-    sock.setTimeout(120_000, () => sock.destroy(new Error("timeout")));
+    // 5 min: a long voice note on the CPU can be slow.
+    sock.setTimeout(5 * 60_000, () => sock.destroy(new Error("speech server timeout")));
     sock.on("connect", () => sock.write(`${file}\n`));
     sock.on("data", (d) => (buf += d));
-    sock.on("error", reject);
+    sock.on("error", (e: NodeJS.ErrnoException) =>
+      reject(e.code ? new ServerDown(`speech server (omp-whisper.service) is down: ${e.code}`) : e));
     sock.on("close", () => {
+      // The server ends each reply with a newline. Without it, the server stopped before or during the reply.
+      if (!buf.endsWith("\n")) return reject(new ServerDown("speech server (omp-whisper.service) stopped without a full reply"));
       try {
         const r: { text?: string; error?: string } = JSON.parse(buf);
-        r.error === undefined && typeof r.text === "string" ? resolve(r.text) : reject(new Error(r.error ?? "bad reply"));
+        r.error === undefined && typeof r.text === "string" ? resolve(r.text) : reject(new Error(`transcription failed: ${r.error ?? "bad reply"}`));
       } catch (e) {
         reject(e);
       }

@@ -534,7 +534,7 @@ def lane_model(model, boat, cwd, conf=None, *, card=None, card_id=None, task_tex
                 deps._ENV_CACHE[key] = None
         env = deps._ENV_CACHE[key]
     def route(m):
-        if not (env and mc_boat.is_claude_model(m) and mc_boat.boat_claude_login_down(deps._now_ms())):
+        if not (env and mc_boat.is_claude_model(m) and mc_boat.boat_claude_login_down(deps._now_ms(), m)):
             return (m if env else None), m
         import mc_agquota
         st, now = deps._json(deps.NEON_LANE, {}) or {}, deps._now_ms()
@@ -578,7 +578,7 @@ def boat_claude_wait(model, now_ms=None, *, deps):
     if not mc_boat.is_claude_model(model):
         return None
     now = deps._now_ms() if now_ms is None else now_ms
-    wait = mc_boat.boat_claude_login_down(now) or mc_boat.boat_claude_refresh_wait(now)
+    wait = mc_boat.boat_claude_login_down(now, model) or mc_boat.boat_claude_refresh_wait(now)
     return f"Boat Claude {wait}" if wait else None
 
 # Card fm-spawn-queue-wait-reason: a lane pause reason is free text ("login: ...", "paused until 2026-12-31"). In a card

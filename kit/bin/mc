@@ -7,6 +7,8 @@
   mc tags                       every tag in use with its card count
   mc get <id>                   one item as JSON (falls back to items-archive-*.json; alias: mc show <id>)
   mc repair-ids [--dry-run]     assign deterministic unique IDs to legacy cards missing an id field
+  mc gate-answer <id> <menu id|url> [answer]   exit 5 when the card note is not the one that this owner-gate menu showed: the
+                                answer does not count, the menu link and owner step go, the note stays and is asked again
   mc archive [--days 30] [--dry-run] [--apply] [--allow-dbsync-drift]  archive old done cards to items-archive-YYYY-MM.json
   mc stop <id> [reason]         stop a job everywhere: partial "⏹️ Stopped: reason", job unlinked, spawn queue entry removed
                                 (also `mc set <id> stopped|paused [reason]`; card dev-freeze-gate, 2026-11-01)
@@ -373,6 +375,7 @@ FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "qu
           "priority",  # priority: p0..p3 start order for mc-autogrind (card mc-autogrind)
           "triesFrom",  # triesFrom: epoch ms; mc-autogrind counts starts after it (post-review M2, card fm-stuck-states-post-review)
           "autostart",  # autostart: 1 = release (owner, or an agent decision with a 🤖 line); mc-autogrind ignores "paused" text and trading-stack holds (card autogrind-starve-1116; park notes hold only for owner gates since 2026-11-20)
+          "gateAgain",  # gateAgain: his answer on a gate menu did not count, the note had changed; mc-autoclear R20 asks again (mc gate-answer)
           "autoApproved",  # autoApproved: the bot's 🤖 line that approved this card's gate question (mc-autoclear R20, card gate-menu-auto-approve); mc_gates.gate_auto_approved checks it
           "ownerApproval",  # ownerApproval: "<time> owner via trace page: <gates>" = the owner's ▶️ Start anyway press (card trace-start-owner-gate); a record only, never a waiver
           "hostStep",  # hostStep: one step on the rig that a sandboxed job cannot do; host code checks and does it (scripts/mc_host_steps.py)
@@ -1004,6 +1007,8 @@ def tidy(it):
         s = auto_stack(it)
         if s:
             it["stack"] = s
+    if it.get("q") or it.get("autoApproved") or it.get("s") in ("running", "done"):
+        it.pop("gateAgain", None)  # asked, approved or started
     keep_menus(it, it.get("q"))
     mc_gates.keep_gates(it)
 
@@ -1088,6 +1093,7 @@ STOP_WORD = None
 # Card sma-fm-set-cas (2026-11-03): compare-and-set. `--from <s>[,<s>]` on set/stop writes only when the card's state,
 # read under the lock, is one of the given states; else nothing is written and mc exits MOVED (3). Automated writers
 # pass the state they decided from, so a write based on an older snapshot never overwrites a newer state.
+STALE_ANSWER = 5  # mc gate-answer: the owner answered a gate menu that showed another note (src/board/queued.ts)
 MOVED = 3
 FROM = None
 # Card fm-action-from-guard (2026-11-07): `mc action` takes --from too, so mc-autoclear R18 never removes an action
@@ -1959,7 +1965,15 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
             else:
                 import mc_steps
                 ans_summary = mc_steps.answered_ask(old_q)
-                if ans_summary:
+                if ans_summary and mc_gates.answer_is_stale({**it, "s": a[2], "n": " ".join(a[3:]) if a[3:] else it.get("n")}, old_q, ans_summary):
+                    # Card gate-note-changed-after-menu: that answer was for another note. The new note stays, mc-autoclear R20 asks again.
+                    print(f"{a[1]}: the note changed after its answered menu ({old_q}); partial instead of {a[2]}, a new menu follows", file=sys.stderr)
+                    a[2] = "partial"
+                    drop_link(it, "q")
+                    it.pop("action", None)
+                    mc_gates.refuse_answer(it)
+                    action = None
+                elif ans_summary:
                     print(f"{a[1]}: its question was already answered ({ans_summary}, {old_q}); no owner step, so partial "
                           f"instead of {a[2]}", file=sys.stderr)
                     a[2] = "partial"
@@ -2127,6 +2141,29 @@ elif cmd == "q" and len(a) == 3:
         w = mc_steps.q_warning(a[2])
         if w:
             print(f"{a[1]}: {w}", file=sys.stderr)
+elif cmd == "gate-answer" and len(a) in (3, 4):
+    # Card gate-note-changed-after-menu: the bot asks this before it writes the owner's answer on a card.
+    def _do_gate_answer(d):
+        it = next((i for i in d["items"] if i.get("id") == a[1]), None)
+        if not it:
+            sys.exit(f"no item {a[1]}")
+        if not mc_gates.answer_is_stale(it, a[2], a[3] if len(a) == 4 else ""):
+            return False, False
+        if not str(it.get("q") or "").endswith("/" + re.search(r"(\d+)$", a[2]).group(1)):
+            return False, True  # another question is open on the card, or it went on: leave it
+        if it.get("s") in OWNER_STATES:
+            it["s"] = "partial"
+        drop_link(it, "q")
+        for k in ("action", "queued", "queuedFrom"):
+            it.pop(k, None)
+        mc_gates.refuse_answer(it)
+        tidy(it)
+        stamp(it)
+        return True, True
+    if _mutate_items(_do_gate_answer):
+        print(f"{a[1]}: the note changed after this menu; the answer does not count, mc-autoclear asks again")
+        sys.exit(STALE_ANSWER)
+    print(f"{a[1]}: the answer counts")
 elif cmd == "action" and len(a) == 3:
     def _do_action(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)

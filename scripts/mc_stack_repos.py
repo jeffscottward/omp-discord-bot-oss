@@ -73,6 +73,15 @@ def always_stacks(path=None):
     return {name for name, row in load(path).items() if row["always"]}
 
 
+def routing_stack(card, stack, path=None):
+    """The stack whose default repo a card uses: its own stack, except for the card of a down systemd unit of an "always"
+    stack. The self-healing harness files every unit-<unit name> card in the stack infra, and unit-example-org-* runs Glen
+    Ross code (card autogrind-unit-card-example-org-repo). Only the card id counts: a card that mentions such a unit keeps
+    its stack."""
+    cid = str(card.get("id") or "").lower()
+    return next((name for name in sorted(always_stacks(path)) if cid.startswith(f"unit-{name}-")), stack)
+
+
 def docs_only(card):
     """True only for a clear documentation-only card (a "docs-only" tag or phrase, or a title that is a writing order).
     Everything else is code work, so an unclear card gets the code repo."""

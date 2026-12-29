@@ -4,7 +4,7 @@
 // nothing. It joins "🎧 OMP Voice", plays two utterances, then leaves. Audible proof that the
 // gateway handshake, aes-256-gcm encryption and Ogg Opus playback work on this machine.
 //
-// The receive half (packets → Ogg → Whisper) is checked by test/voice-mode.test.ts, which does not
+// The receive half (packets → Ogg → text) is checked by test/voice-mode.test.ts, which does not
 // need a person to talk.
 import { readFileSync } from "node:fs";
 import { getVoiceConnection } from "@discordjs/voice";

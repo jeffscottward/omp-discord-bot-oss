@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         for name, val in (("HOME", self.td), ("BOAT_CLAUDE_LANE", self.lane), ("STATE", self.td),
                           ("BOAT_LEDGER", os.path.join(self.td, "boat-sandboxes.jsonl")),
                           ("BOAT_LOGIN_FAILED", os.path.join(self.td, "boat-claude-login-failed.json")),
+                          ("BOAT_MODEL_REFUSED", os.path.join(self.td, "boat-claude-model-refused.json")),
                           ("BOAT_OFF_FLAG", os.path.join(self.td, "boat.off"))):
             p = mock.patch.object(mc_boat, name, val)
             p.start()
@@ -128,6 +129,24 @@ class Routing(Base):
         self.assertEqual(self.model(fable, [CLAUDE, GEM]), (None, fable))  # an explicit model is kept
         write(self.sp.NEON_LANE, json.dumps({"groups": {"gemini": {"pausedUntilMs": self.sp._now_ms() + 600_000, "why": "used up"}}}))
         self.assertEqual(self.model(CLAUDE, [CLAUDE, GEM]), (None, CLAUDE))
+
+    def test_model_without_access_leaves_boat_and_other_claude_models_stay(self):
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        sonnet = "anthropic/claude-sonnet-5-6"
+        mc_boat.mark_claude_model_refused("acct-1", CLAUDE, self.sp._now_ms())
+        self.assertEqual(self.model(CLAUDE, [CLAUDE]), (None, CLAUDE))
+        self.assertEqual(self.model(CLAUDE, [CLAUDE, GEM]), (GEM, GEM))
+        self.assertEqual(self.model(sonnet, [CLAUDE, GEM]), (sonnet, sonnet))
+        self.assertEqual(mc_boat.rig_without_login("base", "w", CLAUDE)[0], None)
+        self.assertEqual(mc_boat.rig_without_login("base", "w", sonnet)[0], "base")
+        self.assertIn("has access to claude-opus-5-6", self.sp.boat_claude_wait(CLAUDE))
+        self.assertIsNone(self.sp.boat_claude_wait(sonnet))
+        ag = load("mc-autogrind")
+        ag.log, ag.NEON_PAUSE = lambda *_: None, os.path.join(self.td, "neon-lane.json")
+        ok, why, _ = ag.neon_lane_pick(dict(ag.DEFAULTS, neonModel=CLAUDE, neonModels=[CLAUDE]), False,
+                                       anthropic_usage=lambda _m: ((3, 3, None), "ok"))
+        self.assertFalse(ok)
+        self.assertIn("has access to", why)
 
     def test_boat_only_job_waits_with_a_note_that_is_no_hold(self):
         self.empty_pool()
@@ -198,23 +217,31 @@ class SpawnDryRun(Base):
 class Worker(Base):
     """mc-boat-worker when the login disappears between the route and the start."""
 
-    def run_worker(self, *extra, card="c1", refuse=0, refuse_rc=4, **row):
+    def run_worker(self, *extra, card="c1", refuse=0, refuse_rc=4, omp_says="", model=CLAUDE, stop_fails=0, state="running", **row):
         log = lambda n: os.path.join(self.td, n)  # noqa: E731
         rec = "#!/usr/bin/env python3\nimport json, sys\nopen({!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
         boat = write(log("boat"), rec.format(log("boat.log")) + "if sys.argv[1] == 'new': print(json.dumps({'id': 'bx_1'}))\n"
-                     "elif sys.argv[1] == 'ssh' and 'BOAT_OMP_VERSION=' in sys.argv[-1]: print('BOAT_OMP_VERSION=omp/19.8.6')\n", 0o755)
+                     "elif sys.argv[1] == 'ssh' and 'BOAT_OMP_VERSION=' in sys.argv[-1]: print('BOAT_OMP_VERSION=omp/19.8.6')\n"
+                     f"elif sys.argv[1] == 'stop': sys.exit(sum('[\"stop\"' in x for x in open({log('boat.log')!r})) <= {stop_fails})\n"
+                     "elif sys.argv[1] == 'billing': print('{\"limits\": {\"billingStatus\": \"active\", \"canStart\": true}}')\n"
+                     f"elif sys.argv[1] == 'info': print(json.dumps({{'sandbox': {{'id': 'bx_1', 'state': {state!r}}}}}))\n"
+                     f"elif sys.argv[1] == 'ssh' and 'exec omp' in sys.argv[-1]: sys.exit(print({omp_says!r}) or 1)\n"
+                     "elif sys.argv[1] == 'ssh' and 'JOB_BRANCH=' in sys.argv[-1]: print('BOAT_PUSH=clean BRANCH=ws/c1 SHA=- DIRTY=0 WHY=')\n", 0o755)
+        creds = [{"provider": "anthropic", "credential": {"type": "oauth", "access": "T", "refresh": "R", "accountId": "id1",
+                                                          "expires": (time.time() + 9 * 3600) * 1000}}] if omp_says else []
+        export = json.dumps({"version": 1, "credentials": creds})
         mc = write(log("mc"), rec.format(log("mc.log")), 0o755)
         spawn = write(log("mc-spawn"), rec.format(log("spawn.log")) +
                       f"sys.exit({refuse_rc} if sum(1 for _ in open({log('spawn.log')!r})) <= {refuse} else 0)\n", 0o755)
         omp = write(log("omp"), "#!/usr/bin/env python3\nimport sys\nif '--version' in sys.argv: print('omp/19.8.6')\n"
-                    "elif 'export' in sys.argv: print('{\"version\": 1, \"credentials\": []}')\n", 0o755)
+                    f"elif 'export' in sys.argv: print({export!r})\n", 0o755)
         write(log("spawned.jsonl"), json.dumps({"pane": "wB:p1", "card": card, "mode": "boat", "label": "lbl", "cwd": "/repo", "stack": "discord", **row}) + "\n")
         files = [write(log(n), "x\n") for n in ("t.md", "a.tar.gz", "gh.yml")]
         env = dict(os.environ, HOME=self.td, MC_SPAWN_STATE=self.td, MC_BOAT_BRIDGE_OFF="1", MC_BOAT_CLAUDE_OMP=omp, MC_BOAT_OMP_BIN=omp,
                    MC_SPAWN_MC=mc, MC_SPAWN_BIN=spawn)
         r = subprocess.run([sys.executable, mc_boat.WORKER_BIN, "--env", "omp-public", "--name", "n", "--task", files[0], "--card", card,
                             "--pane", "wB:p1", "--auth-tar", files[1], "--gh-hosts", files[2], "--boat-bin", boat, "--base-branch", "main",
-                            "--ledger", log("boat-sandboxes.jsonl"), "--model", CLAUDE, *extra], capture_output=True, text=True, env=env, timeout=60)
+                            "--ledger", log("boat-sandboxes.jsonl"), "--model", model, *extra], capture_output=True, text=True, env=env, timeout=60)
         lines = lambda n: [json.loads(x) for x in read(log(n)).splitlines()] if os.path.exists(log(n)) else []  # noqa: E731
         return r, lines
 
@@ -268,6 +295,159 @@ class Worker(Base):
         self.check_moved(r, lines)
         self.assertIn("new", [c[0] for c in lines("boat.log")])
         self.assertIn("stopped", [e["event"] for e in lines("boat-sandboxes.jsonl")])
+
+    def test_model_the_login_cannot_use_starts_on_the_rig(self):
+        """The 404 of 2026-12-28 after the MCP lines of the repo (cards vertex-ticket-option-step-exchange, gr-emails-live-check)."""
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        r, lines = self.run_worker("--no-mc-bridge", omp_says=MCP_NOISE + API_404)
+        self.assertEqual(r.returncode, 75, r.stderr + r.stdout)
+        self.assertFalse([c for c in lines("mc.log") if c[0] == "receipt"])
+        cmd, = lines("spawn.log")
+        for flag, val in (("--boat", "off"), ("--model", CLAUDE), ("--card", "c1")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], val)
+        events = [e["event"] for e in lines("boat-sandboxes.jsonl")]
+        self.assertLess(events.index("stopped"), events.index("start-moved"))  # no second copy of the job runs
+        self.assertEqual(events.count("stopped"), 1)
+        self.assertIn(("c1", "wB:p1"), mc_boat.moved_panes())
+        self.assertIn("404 not_found_error (model: claude-opus-5-6)", [c for c in lines("mc.log") if c[0] == "status"][0][2])
+        self.assertIsNone(mc_boat.boat_claude_login_down())  # other Claude models stay on Boat
+        self.assertIsNotNone(mc_boat.boat_claude_login_down(model=CLAUDE))
+        # A job that was already on its way to Boat leaves before a sandbox exists, and Boat stays open for other models.
+        os.unlink(os.path.join(self.td, "boat.log"))
+        r, lines = self.run_worker("--no-mc-bridge", omp_says=API_404)
+        self.assertEqual((r.returncode, lines("boat.log"), len(lines("spawn.log"))), (75, [], 2), r.stderr)
+        self.assertFalse(os.path.exists(mc_boat.BOAT_LOGIN_FAILED))
+
+    def test_boat_only_job_waits_for_a_login_with_the_model(self):
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        r, lines = self.run_worker("--no-mc-bridge", "--boat-only", omp_says=API_404)
+        cmd, = lines("spawn.log")
+        self.assertIn("--boat-only", cmd)
+        self.assertNotIn("--rig-need", cmd)
+
+    def test_second_login_that_cannot_run_now_moves_only_this_model(self):
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 1)])
+        mc_boat.mark_claude_model_refused(mc_boat.claude_account_key("id1"), CLAUDE, int(time.time() * 1000))
+        self.assertIsNone(mc_boat.boat_claude_login_down(model=CLAUDE))  # the metadata shows a second login, the export has none
+        for extra in ((), ("--boat-only",)):  # the boat-only job then waits in the mc-spawn queue
+            r, lines = self.run_worker("--no-mc-bridge", *extra, omp_says="never runs")
+            self.assertEqual(r.returncode, 75, r.stderr)
+            self.assertIsNotNone(mc_boat.boat_claude_login_down(model=CLAUDE))
+            self.assertIsNone(mc_boat.boat_claude_login_down())
+        self.assertEqual([c[0] for c in lines("boat.log")].count("new"), 1)  # no second try
+        self.assertFalse([c for c in lines("mc.log") if c[0] == "receipt"])
+
+    def test_three_other_errors_in_a_row_stop_claude_on_boat(self):
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        for n in range(3):
+            self.assertIsNone(mc_boat.boat_claude_login_down())
+            r, lines = self.run_worker("--no-mc-bridge", omp_says='401 {"type":"error","error":{"type":"authentication_error","message":"revoked"}}')
+            self.assertEqual((r.returncode, len(lines("spawn.log"))), (75, n + 1), r.stderr)
+        self.assertIn("401 authentication_error (revoked)", mc_boat.boat_claude_login_down())
+
+    def test_sandbox_that_does_not_stop_starts_no_second_copy(self):
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        r, lines = self.run_worker("--no-mc-bridge", omp_says=API_404, stop_fails=2)
+        self.assertEqual(lines("spawn.log"), [])
+        self.assertEqual([c[:3] for c in lines("mc.log") if c[0] == "receipt"], [["receipt", "c1", "failed"]])
+        self.assertEqual([c[0] for c in lines("boat.log")].count("stop"), 2)
+        os.unlink(os.path.join(self.td, "boat.log"))
+        mc_boat.clear_boat_login_failed()
+        r, lines = self.run_worker("--no-mc-bridge", omp_says=API_404, stop_fails=1)
+        self.assertEqual((r.returncode, len(lines("spawn.log"))), (75, 1), r.stderr)
+        mc_boat.clear_boat_login_failed()
+        r, lines = self.run_worker("--no-mc-bridge", omp_says=API_404, stop_fails=9, state="archived")  # it did stop
+        self.assertEqual((r.returncode, len(lines("spawn.log"))), (75, 2), r.stderr)
+
+    def test_claude_limit_keeps_its_receipt_and_lane_pause(self):
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        r, lines = self.run_worker("--no-mc-bridge", omp_says='429 {"type":"error","error":{"type":"rate_limit_error","message":"usage limit reached"}}')
+        self.assertEqual(lines("spawn.log"), [])
+        self.assertEqual([c[:3] for c in lines("mc.log") if c[0] == "receipt"], [["receipt", "c1", "failed"]])
+        self.assertFalse(mc_boat.boat_claude_open(int(time.time() * 1000))[0])
+
+
+API_404 = ('404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-opus-5-6"},"request_id":"req_1"}\n'
+           'Connection to 84.32.64.169 closed.\n{"error":"ssh command exited with status exit status: 1","event":"error"}\n')
+MCP_NOISE = "".join(f"[10593] Discovering OAuth server configuration... {n}\n" for n in range(25))
+SONNET = "anthropic/claude-sonnet-5-6"
+
+
+class ModelRefused(Base):
+    """Card boat-exit-at-start-1228: the login works, but the API answers 404 for the model of the job."""
+
+    def test_only_an_early_404_for_the_model_of_the_job_counts(self):
+        refused = mc_boat.claude_model_refused
+        self.assertTrue(refused(35, MCP_NOISE + API_404, CLAUDE))
+        self.assertTrue(refused(5, API_404, CLAUDE + ":high"))
+        for elapsed, out, model in ((900, API_404, CLAUDE), (5, API_404, SONNET), (5, API_404, GEM), (5, "bye", CLAUDE),
+                                    (5, API_404.replace("model: claude-opus-5-6", "No thread state was found"), CLAUDE)):
+            self.assertFalse(refused(elapsed, out, model), (elapsed, out, model))
+
+    def test_the_cause_names_the_error_before_the_noise(self):
+        kind, cause = mc_boat.classify_no_receipt(35, MCP_NOISE + API_404)
+        self.assertEqual(kind, "fast")
+        self.assertIn("error: 404 not_found_error (model: claude-opus-5-6)", cause)
+        self.assertIn("error: No API key", mc_boat.classify_no_receipt(5, "error: No API key found for x\nConnection closed.")[1])
+        self.assertNotIn("; error", mc_boat.classify_no_receipt(900, "Error: a test of the job failed")[1])
+        self.assertNotIn("; error", mc_boat.classify_no_receipt(5, "bye")[1])
+        self.assertNotIn("; error", mc_boat.classify_no_receipt(5, '404 {"type":"error" broken}')[1])
+
+    def test_only_this_model_leaves_boat_and_only_for_an_hour(self):
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", EXPIRED, 1)])
+        now, down = int(time.time() * 1000), mc_boat.boat_claude_login_down
+        self.assertTrue(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now))
+        self.assertFalse(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + 3601_000))  # the owner is told once a day
+        self.assertIn("has access to claude-opus-5-6", down(now + 3602_000, CLAUDE))
+        self.assertIsNone(down(now + 3602_000, SONNET))
+        self.assertIsNone(down(now + 3602_000))
+        self.assertIsNone(down(now + 2 * 3601_000, CLAUDE))  # one start tries again
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 2)])
+        self.assertTrue(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + 86400_000))
+        self.assertIsNone(down(now + 86400_001, CLAUDE))  # the second login can have the model
+        make_db(self.boat_db, [("a@x.com", EXPIRED, 1), ("b@x.com", None, 2)])
+        self.assertIsNone(down(now + 86400_001, CLAUDE))  # also after the first one ended
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 2)])
+        mc_boat.mark_claude_model_refused("acct-2", CLAUDE, now + 86400_000)
+        self.assertIsNotNone(down(now + 86400_001, CLAUDE))
+        mc_boat.clear_boat_login_failed()  # a new sign-in
+        self.assertIsNone(down(now + 86400_001, CLAUDE))
+        os.unlink(self.boat_db)
+        mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now)
+        self.assertIsNone(down(now + 1, CLAUDE))  # not readable: a second login can exist, the next start finds out
+        write(mc_boat.BOAT_MODEL_REFUSED, "[1]")
+        self.assertIsNone(down(now, CLAUDE))
+
+    def test_the_next_start_takes_the_login_that_has_the_model(self):
+        now = int(time.time() * 1000)
+        cred = lambda n: {"provider": "anthropic", "credential": {  # noqa: E731
+            "type": "oauth", "access": f"T{n}", "refresh": "R", "accountId": f"id{n}", "expires": now + 9 * 3600_000}}
+        export = json.dumps({"version": 1, "credentials": [cred(1), cred(2)]})
+        run = lambda cmd, **_: subprocess.CompletedProcess(cmd, 0 if "export" in cmd else 1, export, "")  # noqa: E731
+        access = lambda model: json.loads(mc_boat.build_claude_bundle(  # noqa: E731
+            3600, omp_bin="omp", run=run, model=model))["credentials"][0]["credential"]["access"]
+        self.assertEqual(access(CLAUDE), "T1")
+        mc_boat.mark_claude_model_refused(mc_boat.claude_account_key("id1"), CLAUDE, now)
+        self.assertEqual((access(CLAUDE), access(SONNET)), ("T2", "T1"))
+        mc_boat.mark_claude_model_refused(mc_boat.claude_account_key("id2"), CLAUDE, now)
+        with self.assertRaisesRegex(mc_boat.ClaudeLoginError, "#1 has no access to claude-opus-5-6"):
+            access(CLAUDE)
+
+    def test_refused_login_and_a_second_one_that_cannot_run_now(self):
+        """Not "every login is used up" and not "no login": the first login still runs Sonnet."""
+        now, hour = int(time.time() * 1000), 3600_000
+        mc_boat.mark_claude_model_refused(mc_boat.claude_account_key("id1"), CLAUDE, now)
+        key2 = mc_boat.claude_account_key("id2")
+        for name, left, live, used in (("used up", 9, {}, {key2: now + 72 * hour}), ("busy", 0, {key2: 1}, {}), ("refresh fails", 0, {}, {})):
+            creds = [{"provider": "anthropic", "credential": {"type": "oauth", "access": f"T{n}", "refresh": "R", "accountId": f"id{n}",
+                                                              "expires": now + h * hour}} for n, h in ((1, 9), (2, left))]
+            run = lambda cmd, **_: subprocess.CompletedProcess(  # noqa: E731
+                cmd, 0 if "export" in cmd else 1, json.dumps({"version": 1, "credentials": creds}), "")
+            with self.subTest(name), mock.patch.object(mc_boat, "live_claude_by_account", return_value=live), \
+                    mock.patch.object(mc_boat, "_claude_used_up", return_value=used):
+                with self.assertRaises(mc_boat.ClaudeModelRefusedError):
+                    mc_boat.build_claude_bundle(3600, omp_bin="omp", run=run, model=CLAUDE)
+                self.assertIn(b"T1", mc_boat.build_claude_bundle(3600, omp_bin="omp", run=run, model=SONNET))
 
 
 NOW = 1798387200  # 2026-12-27 11:00 New York time

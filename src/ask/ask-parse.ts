@@ -31,6 +31,8 @@ export interface AskQuestion {
   gate?: string;
   /** Card gate-menu-auto-approve: mc-autoclear R20's question with no real choice (src/ask/card-gate.ts checks it). */
   cardGate?: true;
+  /** Card gate-note-changed-after-menu: posted by ↩️ Reverse with the old question, so it is not compared with the card note (mc_gates.gate_questions). */
+  reversed?: true;
 }
 /** A bot message that points at an ask set's menu (channel + message id). */
 export interface AskPointer {

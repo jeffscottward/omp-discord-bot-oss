@@ -92,7 +92,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Discord UX: link job channel in start messages",
         s: "blocked",
         stack: "meta-dev",
-        src: "https://discord.com/channels/1450000000016777216/1450000000306184192/1450000001430257664",
+        src: "https://discord.com/channels/1450000000033554432/1450000000322961408/1450000001447034880",
         n: "🧾 Receipt blocked (12-07 21:24, pane wB:p307): MR !275 merged to main",
         cts: NOW - 84 * HOUR,
       },
@@ -101,7 +101,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Example Org OS: wire Playbook into AI",
         s: "blocked",
         stack: "example-org",
-        src: "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001396703232",
+        src: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001413480448",
         n: "🧾 Receipt blocked (12-06 10:26, pane wB:p3V0): Source playbook files exist only locally",
         cts: NOW - 119 * HOUR,
       },
@@ -122,7 +122,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         s: "blocked",
         stack: "vertex",
         blockedBy: "vertex-leveraged-etf-gate-v2-session-review",
-        src: "https://discord.com/channels/1450000000016777216/1450000000792723456/1450000000977272832",
+        src: "https://discord.com/channels/1450000000033554432/1450000000809500672/1450000000994050048",
         n: "🧾 Receipt blocked (12-01 12:07, pane wB:p3G7): Blocked on stage 3 entry criteria",
         cts: NOW - 237 * HOUR,
       },
@@ -186,7 +186,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("owner-blocked card with live ask menu appears ONLY in Needs you on both Master Queue and Dashboard (no double-counting)", () => {
-    const LIVE_MENU_ID = "1450000001451229184";
+    const LIVE_MENU_ID = "1450000001468006400";
     setOwnerStepSource(() => new Set([LIVE_MENU_ID]));
     const cards: McCard[] = [
       {

@@ -232,7 +232,7 @@ When the job ends without a channel (also when its shell stays open), Stop goes 
 audio is received.
 
 - **Listen.** The bot cuts the owner's speech into utterances (end after 1 s of silence, 60 s max), transcribes
-  them with local Whisper, and deletes the audio. The transcript posts as `🎙️ from <name>: …` in the channel the
+  them locally with Cohere Transcribe 2.0, and deletes the audio. The transcript posts as `🎙️ from <name>: …` in the channel the
   owner last wrote in, and runs like a typed message.
 - **Speak.** Each final answer is also spoken in the call with local Kokoro TTS, and posted as a
   `REPLY-<slug>.ogg` audio file. Incoming audio is ignored while the bot talks (no echo loop).
@@ -243,7 +243,7 @@ audio is received.
 The idle restart and the queue drain never start while the owner is in the call.
 
 **Needs.** `config.json` `voiceChannelId`, `voiceTranscriptChannelId`; `ffmpeg`; services `omp-whisper.service`
-(Cohere Transcribe 2.0 Q4_K_M: Vulkan GPU, else CPU; faster-whisper `small` as backup) and `omp-tts.service` (Kokoro
+(Cohere Transcribe 2.0 Q4_K_M: Vulkan GPU, else CPU) and `omp-tts.service` (Kokoro
 `kokoro-v1.0.onnx` + `voices-v1.0.bin`, voice `af_heart`; CUDA when present, else CPU). Bot permissions Connect and
 Speak; intent Guild Voice States.
 

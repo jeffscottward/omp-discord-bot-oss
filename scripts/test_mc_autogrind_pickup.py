@@ -119,11 +119,12 @@ class Pickup(unittest.TestCase):
     def test_start_now_pickup_kind(self):
         """Card trace-start-e2e-go: the Start button says "answered" only for a card with a blocked receipt."""
         from unittest import mock
-        seen, notes = [], []
+        seen, notes, texts = [], [], []
 
         def brief(c, stack, tp, text, pickup=None, open_blockers=None, folder_note="", **kw):
             seen.append((pickup, open_blockers))
             notes.append(folder_note)
+            texts.append(text)
             raise RuntimeError("stop before mc-spawn")
 
         card = {"id": "c1", "t": "T", "s": "planned"}
@@ -165,6 +166,12 @@ class Pickup(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     AG.start_now("c1")
             self.assertIn("This job has no repo", notes[-1])
+            # Card autogrind-unit-card-example-org-repo: the brief names the default repo that the task does not know.
+            with (mock.patch.object(AG, "receipts_map", lambda cards: {}), mock.patch.object(AG, "resolve_run_cwd", lambda *a: ("/r", "stack-default")),
+                  mock.patch.object(AG, "open", mock.mock_open(read_data="# T\nRepo: (unknown: find it)\n"), create=True)):
+                with self.assertRaises(RuntimeError):
+                    AG.start_now("c1")
+            self.assertEqual(texts[-1], "# T\nRepo: /r (chosen by mc-autogrind; the job works in a worktree of it)\n")
         finally:
             for p in patches:
                 p.stop()
@@ -794,6 +801,21 @@ class RetryCap(unittest.TestCase):
             f.write("# Task\nFlow: full\nHost: rig (rig files)\n\n## Goal\nMake the report page show the build date in the page footer.\n\n"
                     "## Acceptance check\n- The page footer shows the build date.\n")
         return {"id": cid, "t": "Show the build date on the report page", "s": "planned", "task": task, **kw}
+
+    def test_run_names_the_default_repo_in_the_brief_and_the_task(self):
+        """Card autogrind-unit-card-example-org-repo: the task of a unit fix card says that its repo is unknown."""
+        for how, named in (("stack-default", True), ("named", False)):
+            card = self.good("c1")
+            with open(card["task"]) as f:
+                text = f.read().replace("Host:", "Repo: (unknown: find the repo that owns x.service first)\nHost:", 1)
+            with open(card["task"], "w") as f:
+                f.write(text)
+            self.write(card)
+            self.assertEqual(self.run_ag(["c1"], where=("/tmp", how)), ["c1"])
+            for path in (card["task"], os.path.join(AG.MCDIR, "tasks", "c1-autogrind.md")):
+                with open(path) as f:
+                    got = f.read()
+                self.assertEqual(("Repo: /tmp (chosen by mc-autogrind" in got, "Repo: (unknown" in got), (named, not named), (how, path))
 
     def test_run_blocks_a_card_at_the_cap(self):
         self.write(self.good("c1"))

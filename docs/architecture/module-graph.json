@@ -1,12 +1,12 @@
 {
   "root": "src",
   "moduleCount": 243,
-  "edgeCount": 728,
+  "edgeCount": 730,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9270
+      "lines": 9272
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -57,6 +57,10 @@
       "lines": 917
     },
     {
+      "path": "src/board/queued.ts",
+      "lines": 912
+    },
+    {
       "path": "src/jobs/sessioncmds.ts",
       "lines": 897
     },
@@ -70,15 +74,11 @@
     },
     {
       "path": "src/voice/voicechat.ts",
-      "lines": 868
+      "lines": 869
     },
     {
       "path": "src/ask/answershadow.ts",
       "lines": 861
-    },
-    {
-      "path": "src/board/queued.ts",
-      "lines": 837
     },
     {
       "path": "src/core/turbo-log.ts",
@@ -208,15 +208,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10761
+      "lines": 10763
     },
     "src/ask": {
       "modules": 25,
-      "lines": 8033
+      "lines": 8035
     },
     "src/board": {
       "modules": 27,
-      "lines": 10170
+      "lines": 10245
     },
     "src/channels": {
       "modules": 13,
@@ -276,7 +276,7 @@
     },
     "src/voice": {
       "modules": 11,
-      "lines": 2115
+      "lines": 2122
     }
   },
   "topFanIn": [
@@ -317,16 +317,16 @@
       "lines": 917
     },
     {
+      "path": "src/board/needsyou.ts",
+      "fanIn": 13,
+      "fanOut": 9,
+      "lines": 1032
+    },
+    {
       "path": "src/core/redact.ts",
       "fanIn": 13,
       "fanOut": 1,
       "lines": 872
-    },
-    {
-      "path": "src/board/needsyou.ts",
-      "fanIn": 12,
-      "fanOut": 9,
-      "lines": 1032
     },
     {
       "path": "src/board/masterqueue-types.ts",
@@ -355,8 +355,8 @@
     {
       "path": "src/board/queued.ts",
       "fanIn": 9,
-      "fanOut": 5,
-      "lines": 837
+      "fanOut": 7,
+      "lines": 912
     },
     {
       "path": "src/mirror/hostlabel.ts",
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9270
+      "lines": 9272
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -453,7 +453,7 @@
     {
       "path": "src/board/needsyou.ts",
       "fanOut": 9,
-      "fanIn": 12,
+      "fanIn": 13,
       "lines": 1032
     },
     {
@@ -497,7 +497,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 498,
+      "lines": 500,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -638,6 +638,7 @@
         "src/ask/decider-format.ts",
         "src/ask/decider.ts",
         "src/ask/reask.ts",
+        "src/board/queued.ts",
         "src/main.ts"
       ]
     },
@@ -1126,6 +1127,7 @@
         "src/board/masterqueue-types.ts",
         "src/board/masterqueue.ts",
         "src/board/ownersteps.ts",
+        "src/board/queued.ts",
         "src/board/stackqueue.ts",
         "src/channels/mchistory.ts",
         "src/jobs/jobmatch.ts",
@@ -1163,10 +1165,12 @@
     {
       "path": "src/board/queued.ts",
       "cluster": "src/board",
-      "lines": 837,
+      "lines": 912,
       "imports": [
+        "src/ask/card-gate.ts",
         "src/board/blockers.ts",
         "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
         "src/config.ts",
         "src/core/turbo-log.ts",
         "src/machines/card-lifecycle.machine.ts"
@@ -2347,7 +2351,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9270,
+      "lines": 9272,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -3983,7 +3987,7 @@
     {
       "path": "src/voice/voice.ts",
       "cluster": "src/voice",
-      "lines": 71,
+      "lines": 77,
       "imports": [],
       "importedBy": [
         "src/main.ts",
@@ -3993,7 +3997,7 @@
     {
       "path": "src/voice/voicechat.ts",
       "cluster": "src/voice",
-      "lines": 868,
+      "lines": 869,
       "imports": [
         "src/voice/ogg.ts",
         "src/voice/segment.ts",
@@ -4785,12 +4789,22 @@
     },
     {
       "from": "src/board/queued.ts",
+      "to": "src/ask/card-gate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
       "to": "src/board/blockers.ts",
       "typeOnly": false
     },
     {
       "from": "src/board/queued.ts",
       "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/board/needsyou.ts",
       "typeOnly": false
     },
     {
@@ -7685,7 +7699,7 @@
       "kit/bin"
     ],
     "moduleCount": 95,
-    "totalLines": 81322,
+    "totalLines": 81813,
     "edgeCount": 268,
     "topLevelEdgeCount": 200,
     "lazyEdgeCount": 68,
@@ -7717,7 +7731,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 5808
+        "lines": 5922
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7729,15 +7743,15 @@
       },
       {
         "path": "kit/bin/mc",
-        "lines": 3235
+        "lines": 3272
       },
       {
         "path": "scripts/mc-boat-worker",
-        "lines": 2311
+        "lines": 2394
       },
       {
         "path": "scripts/mc_missing_repo.py",
-        "lines": 2292
+        "lines": 2295
       },
       {
         "path": "scripts/mc_push_broker.py",
@@ -7749,7 +7763,7 @@
       },
       {
         "path": "kit/bin/mc-autoclear",
-        "lines": 2037
+        "lines": 2056
       },
       {
         "path": "scripts/mc-unblock",
@@ -7760,6 +7774,10 @@
         "lines": 1809
       },
       {
+        "path": "scripts/mc_gates.py",
+        "lines": 1801
+      },
+      {
         "path": "scripts/mc_autogrind_text.py",
         "lines": 1783
       },
@@ -7768,8 +7786,8 @@
         "lines": 1782
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 1648
+        "path": "scripts/mc_autogrind_repo.py",
+        "lines": 1571
       },
       {
         "path": "scripts/mc_outcomes.py",
@@ -7778,10 +7796,6 @@
       {
         "path": "scripts/mc-autogrind",
         "lines": 1560
-      },
-      {
-        "path": "scripts/mc_autogrind_repo.py",
-        "lines": 1552
       },
       {
         "path": "scripts/mc_spawn_queue.py",
@@ -7821,7 +7835,7 @@
       },
       {
         "path": "scripts/mc-mac-worker",
-        "lines": 1070
+        "lines": 1071
       },
       {
         "path": "scripts/mc_boat_gitlab.py",
@@ -7865,7 +7879,7 @@
       },
       {
         "path": "scripts/mc_mac_files.py",
-        "lines": 723
+        "lines": 763
       },
       {
         "path": "scripts/mc_mac.py",

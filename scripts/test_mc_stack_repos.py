@@ -644,7 +644,7 @@ class StackRepoTest(StackRepoBase):
     OWNER_FLOW = {"id": "gr-owner-flow-notes", "area": "example-org", "stack": "example-org", "l": PR206,
                   "t": "Example Org: half-way price rule, $100k planned fee, calls and texts, always a double close",
                   "tags": ["example-org", "auction", "pricing", "docs"],
-                  "src": "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001673527296"}
+                  "src": "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001690304512"}
 
     def both(self, card):
         """The repo of the card before and after its task file exists."""
@@ -1137,6 +1137,122 @@ class AlwaysDefaultTest(StackRepoBase):
         card = {"id": "c1", "t": "Fix the route in apps/agent-os", "stack": "example-org", "s": "planned"}
         due = MR.missing_repo_due([card], [], {"waits": {"c1": 1}}, {"c1": {"reason": "no repo"}}, 0, resolve_fn=AG.resolve_run_cwd)
         self.assertEqual(due, [])
+
+
+class UnitCardTest(StackRepoBase):
+    """Card autogrind-unit-card-example-org-repo: the self-healing harness files the card of a down unit in the stack infra. A
+    unit-example-org-* card still starts in the Example Org OS repo and never asks which repo."""
+    OS = "example-org/os"
+    # The task that unitheal wrote for unit-example-org-campaign-worker-update-fix on 2026-12-28.
+    TASK = ("# Task: fix example-org-campaign-worker-update.service (rig), down since 19:01\nFlow: short\n"
+            "Repo: (unknown: find the repo that owns example-org-campaign-worker-update.service first)\nRisk: code\n"
+            "Tags: infra, self-healing\nCard: unit-example-org-campaign-worker-update-fix (stack infra). Started by unitheal.\n"
+            "## Context\nfatal: could not read Username for 'https://github.com': No such device or address\n"
+            "Could not fetch from GitHub\n")
+    CARD = {"id": "unit-example-org-campaign-worker-update-fix", "stack": "infra", "area": "infra", "s": "planned",
+            "t": "fix example-org-campaign-worker-update (rig): failed with no known error text: needs a diagnosis",
+            "n": "unitheal: code fault; fix session started at once with the triage run (autostart, zero-idle)."}
+
+    def setUp(self):
+        super().setUp()
+        self.configure({"stacks": {"example-org": {**DEFAULTS["stacks"]["example-org"], "always": True}}})
+        patch = mock.patch.object(S, "DEFAULTS_FILE", self.conf)
+        patch.start()
+        self.addCleanup(patch.stop)
+        subprocess.run(["git", "init", "-q", self.path("tools/self-healing-harness")], check=True)
+
+    def unit(self, text="", **fields):
+        return self.pick(self.CARD["t"], fields.pop("note", self.CARD["n"]), text, **{**self.CARD, **fields})
+
+    def pick(self, title, note="", text="", stack="infra", **fields):
+        c = {**fields, "t": title, "n": note, "stack": stack}
+        repo, how = AG.resolve_run_cwd(c, text, stack)
+        return (os.path.relpath(os.path.realpath(repo), self.root) if repo else None), how
+
+    def test_unit_card_starts_in_os(self):
+        for cid in ("unit-example-org-campaign-worker-update-fix", "unit-example-org-agent-os-update", "UNIT-example-org-sendblue-rotate-fix"):
+            for text in ("", self.TASK, self.TASK + "The unit log is read by self-healing-harness.\n"):
+                with self.subTest(cid=cid, text=text[-40:]):
+                    self.assertEqual(self.unit(text, id=cid), (self.OS, "stack-default"))
+
+    def test_declared_repo_still_wins(self):
+        self.assertEqual(self.unit("Repo: ~/Github/tools/self-healing-harness\n")[0], "tools/self-healing-harness")
+        self.assertEqual(self.unit(self.TASK, repo=self.path("tools/self-healing-harness"))[0], "tools/self-healing-harness")
+
+    def test_other_cards_keep_their_stack(self):
+        for cid in ("unit-gitlab-github-ff-sync-fix", "unit-example-orgum-fix", "unit-", "example-org-worker", "autogrind-unit-example-org-x", "", None):
+            self.assertEqual(S.routing_stack({"id": cid}, "infra"), "infra", cid)
+        # A harness card that only talks about such a unit does not go to the Example Org OS repo.
+        self.assertNotEqual(self.unit(id="autogrind-unit-card-example-org-repo")[0], self.OS)
+        self.assertNotEqual(self.unit(self.TASK, id="unit-gitlab-github-ff-sync-fix")[0], self.OS)
+
+    def test_stack_without_always_changes_nothing(self):
+        for conf in (DEFAULTS, {}, {"stacks": {"example-org": {"always": True}}}):
+            self.configure(conf)
+            self.assertEqual(S.routing_stack(self.CARD, "infra"), "infra", conf)
+
+    LINE = "Repo: ~/Github/example-org/os (chosen by mc-autogrind; the job works in a worktree of it)"
+
+    def test_task_names_the_chosen_repo(self):
+        want = self.TASK.replace("Repo: (unknown: find the repo that owns example-org-campaign-worker-update.service first)", self.LINE)
+        tp = os.path.join(self.home, "task.md")
+        with open(tp, "w", encoding="utf-8") as f:
+            f.write(self.TASK)
+        self.assertEqual(AG.write_repo_line(tp, self.path(self.OS), "stack-default"), (want, True))
+        with open(tp, encoding="utf-8") as f:
+            self.assertEqual(f.read(), want)
+        self.assertEqual(AG.write_repo_line(tp, self.path(self.OS), "stack-default"), (want, False))
+        self.assertEqual(self.unit(want)[0], self.OS)
+
+    def test_only_a_stack_default_replaces_the_unknown_repo(self):
+        """A repo that is guessed from a word of the log must not look like a declared repo at the next start."""
+        tp = os.path.join(self.home, "task.md")
+        with open(tp, "w", encoding="utf-8") as f:
+            f.write(self.TASK)
+        for how in ("named", "stack", ""):
+            self.assertEqual(AG.write_repo_line(tp, self.path("tools/self-healing-harness"), how), (self.TASK, False))
+        for body in ("# T\nFlow: short\n```\nRepo: (unknown: x)\n```\n", "# T\n## Context\nRepo: (unknown: x)\n", "# T\nRepo: ~/x\n"):
+            self.assertEqual(AG.known_repo_text(body, self.path(self.OS), "stack-default"), body)
+
+    def test_unapplied_owner_answer_wins(self):
+        for stack, cid in (("infra", "unit-example-org-campaign-worker-update"), ("example-org", "c1")):
+            card = {"id": cid, "t": "example-org-campaign-worker-update is down", "stack": stack}
+            self.assertEqual(AG.resolve_run_cwd(card, "", stack), (self.path(self.OS), "stack-default"))
+            with mock.patch.object(AG, "REPO_ANSWERED", frozenset({cid})):
+                self.assertIsNone(AG.resolve_run_cwd(card, "", stack)[0])
+
+    def test_no_owner_ask(self):
+        for ctx, skipped in (({"waits": {self.CARD["id"]: 1}}, []), ({}, [])):
+            led = {self.CARD["id"]: {"reason": "no repo"}}
+            due = MR.missing_repo_due([dict(self.CARD)], skipped, ctx, led, 0, resolve_fn=AG.resolve_run_cwd,
+                                      keep_stacks=S.always_stacks())
+            self.assertEqual(due, [])
+
+    def test_open_question_is_withdrawn(self):
+        mid = "333333333333333333"
+        card = {**self.CARD, "s": "waiting", "n": f"{MR.MISSING_REPO_NOTE_PREFIX} old note", "action": "x",
+                "q": f"https://discord.com/channels/1/2/{mid}"}
+        led = {card["id"]: {"askedMs": 1, "menuId": mid, "qid": "repo-x", "prevNote": "old note"}}
+        asks = os.path.join(self.home, "asks.json")
+        with open(asks, "w", encoding="utf-8") as f:
+            json.dump({"sets": [], "closed": []}, f)
+        snapshot = json.dumps(card)
+
+        def run(cmd, **_kw):
+            return SimpleNamespace(returncode=0, stdout=snapshot if cmd[1] == "get" else "", stderr="")
+        # The next ask round keeps the ledger entry, so the release of the run after it can still withdraw the question.
+        self.assertEqual(MR.missing_repo_due([card], [], {}, led, 10**12, asks_path=asks, resolve_fn=AG.resolve_run_cwd,
+                                             keep_stacks=S.always_stacks()), [])
+        self.assertIn(card["id"], led)
+        MR.release_defaulted_asks([card], led, AG.resolve_run_cwd, S.always_stacks(), asks_path=asks, run_fn=run, stack_of=AG.SP.card_stack)
+        self.assertEqual((card["s"], card["n"], card["stack"], "q" in card, led), ("planned", "old note", "infra", False, {}))
+
+    def test_ask_offers_os_first_when_it_has_to_ask(self):
+        """An owner answer that is not applied yet is the one case left: the ask knows the stack of the repo."""
+        due = MR.missing_repo_due([dict(self.CARD)], [(self.CARD["id"], "no repo in its card or task")], {}, {}, 0)
+        self.assertEqual([(c["id"], st) for c, st, _why, _n in due], [(self.CARD["id"], "example-org")])
+        catalog = [{"source": "local", "path": self.path(self.OS), "remote_slug": "ExampleOrgAltAI/example-org-os"}]
+        self.assertEqual(S.offer(self.CARD, due[0][1], catalog)["path"], self.path(self.OS))
 
 
 if __name__ == "__main__":

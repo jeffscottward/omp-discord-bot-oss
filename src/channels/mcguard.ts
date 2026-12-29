@@ -1,6 +1,6 @@
 /**
  * Card fm-no-deletes-all (owner 2026-11-22,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001023410176): "No more deleting at
+ * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001040187392): "No more deleting at
  * Chief. Keep all of them." One guard for every bot path: the REST layer refuses each message DELETE and
  * bulk-delete in the Chief channel. Only the bot's own board pages (master queue, Needs you, queue board) may
  * still replace themselves; that code runs inside boardDelete(). Other channels are unchanged.
@@ -63,7 +63,7 @@ export function guardRest(rest: { request: (o: { method: string; fullRoute: stri
 }
 
 /** For scripts using raw fetch: throw before a Chief message delete. */
-export function assertNotChiefDelete(method: string, url: string, mcId = process.env.CHIEF_CHANNEL_ID || "1450000000037748736"): void {
+export function assertNotChiefDelete(method: string, url: string, mcId = process.env.CHIEF_CHANNEL_ID || "1450000000054525952"): void {
   if (mcDeleteBlocked(method, url, mcId)) throw new ChiefDeleteBlocked(url);
 }
 
