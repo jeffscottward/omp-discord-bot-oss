@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -540,6 +541,69 @@ for text in ("", TASK + "\n## Context (card note)\nIt misses a park answer.\n"):
     check("the start is in the repo of the receipt", AG.resolve_run_cwd(stopped, text, "infra"), (OTHER, "named"))
 check("the field moves a card with Repo: none", AG.resolve_run_cwd(
     {**stopped, "repo": "acme/other-tool"}, TASK + "Repo: none (rig files only)\n", "infra"), (OTHER, "card"))
+
+# Card autogrind-desktop-job-sandbox: no job sandbox reaches the signed-in Chrome, the relay or the desktop session.
+DESKTOP_WHY = "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+CHROME = "rig desktop: the owner's signed-in Chrome on omarchy-rig"
+for need in (CHROME, "signed-in Google Chrome on the rig", "rig Chrome Instagram session, GPU ASR", "OMP Browser Relay",
+             "rig desktop: the signed-in REsimpli session is in Chrome on the rig", "GPU, desktop, rig files",
+             "live desktop, Chrome, files in home", "desktop: drive-screen + rig Chrome (Gmail)", "hyprctl monitors check",
+             "headless checks, then the owner's signed-in Chrome", "not headless but the signed-in Chrome",
+             "no Boat - the owner's signed-in Chrome", "no Boat and signed-in Chrome", "the owner's signed-in Chrome, headless checks",
+             "the site has no API and the job drives the signed-in Chrome", "the owner's signed-in Chrome so a password is not needed",
+             "Boat has no access to the owner's signed-in Chrome", "the sandbox has no desktop session", "Boat does not have the signed-in Chrome", "nothing works without the signed-in Chrome",
+             "not on Boat as the signed-in Chrome is on the rig", "fails without the signed-in Chrome", "headless with owner's Chrome",
+             "the signed-in Google Chrome, headless", "live desktop screenshot", "the desktop screenshot tool grim",
+             "desktop", "drive-screen", "cannot run without the signed-in Chrome", "does not work without the owner's Chrome",
+             "no Boat because it needs the signed-in Chrome", "non-headless Chrome on the rig", "Chrome (signed in as the owner)",
+             "Chrome signed into Instagram", "the browser-relay", "rig browser with his login", "Hyprland-only check",
+             "rig desktop\u2019s signed-in Chrome", "headless Chrome and the owner's signed-in Chrome"):
+    dc = card("rn-desk", "Check the invoice page", "Read the date", rigNeed=need)
+    check(f"desktop need {need!r}: held", skip(dc), DESKTOP_WHY)
+    check(f"desktop need {need!r}: isolate-off", mc_gates.card_needs_isolate_off(dc), True)
+for need in ("headless Chrome on the rig", "rig files: ~/.local/share/omp-integrations/jev-browser/bridge.py",
+             "takes headless rig Chrome dark screenshots", "GPU, no desktop needed", "rig files; works without the signed-in Chrome",
+             "desktop and phone screenshots in headless Chrome", "desktop viewport checks, rig files", mc_boat.DESKTOP_GUESS,
+             "rig browser tests", "Chrome on the rig, headless", "rig Chrome headless", "no signed-in Chrome",
+             "GPU (desktop not needed)", "GPU; the signed-in Chrome is not needed", "the signed-in Chrome on the rig is not needed",
+             "headless Chrome, desktop 1440 and phone 390 screenshots", "desktop & mobile screenshots", "Docker Desktop config",
+             "rig files: ~/.local/share/applications/x.desktop", "desktop session, core dumps", "GPU", "the desktop-medic service log"):
+    check(f"need {need!r}: not held", mc_gates.card_needs_desktop({"rigNeed": need}), None)
+for field, val in (("host", f"rig ({CHROME})"), ("boat", f"off ({CHROME})")):
+    check(f"desktop need in the field {field}: held", skip(card("f-desk", "Check the invoice page", **{field: val})), DESKTOP_WHY)
+plain = card("h-desk", "Check the invoice page", "Read the date")
+started = time.monotonic()
+for bad in ("a-" * 50_000, "no " * 30_000, "chrome " * 15_000, "headless " * 12_000, "not a " * 17_000, "desktop " * 12_000, "signed in " * 10_000):
+    mc_gates.card_needs_desktop({"rigNeed": bad})
+    mc_boat.named_rig_need(bad)
+check("100 KB of text costs under 10 s in total", time.monotonic() - started < 10, True)
+check("a guess of mc add keeps the job on the rig", mc_boat.named_rig_need(mc_boat.DESKTOP_GUESS), "desktop")
+queued = {"id": "q1", "card": "h-desk", "handoff": "x", "label": "x", "cwd": TMP, "task": ""}
+for row, want in (({}, True), ({"isolate": "autogrind"}, True), ({"isolate": "off"}, False), ({"rigNeed": "GPU"}, True)):
+    gate = AG.SP.queued_risk_gate({**queued, **row}, [{**plain, "rigNeed": CHROME}])
+    check(f"queued hand-off {row}: held", (gate or "").startswith("needs the signed-in Chrome"), want)
+check("queued hand-off without the need: starts", AG.SP.queued_risk_gate({**queued, "rigNeed": "GPU"}, [plain]), None)
+check("queued hand-off with the need on its row: held",
+      (AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [plain]) or "").startswith("needs the signed-in Chrome"), True)
+check("desktop need in the task header only: held", skip(plain, f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n"), DESKTOP_WHY)
+check("autogrind brief with the header after the divider: held",
+      skip(plain, f"# Auto-started: x\nFlow: short\n\n---\n# Task: x\nHost: rig ({CHROME})\n"), DESKTOP_WHY)
+check("Desktop Medic header: starts", skip(plain, "# Task: x\nFlow: short\nHost: rig (desktop session, core dumps)\n"), None)
+check("free text is no declared need", skip(card("t-desk", "Tell jobs about the signed-in Chrome", "It hides the desktop"),
+                                            "# Task: x\nHost: rig\n\n1. Read about the signed-in Chrome.\n"), None)
+check("Mac need is named first", (skip(card("m-desk", "Check the invoice page", "Read the date", rigNeed="ssh to omarchy-mac; " + CHROME)) or "").startswith("needs ssh to the Mac"), True)
+check("an owner gate is named first", "secrets" in (skip(card("s-desk", "Check the invoice page", risk="secrets", rigNeed=CHROME)) or ""), True)
+mc_release_store.is_released = lambda card, profile, home=None: True
+try:
+    for risk in ("service-deploy", "ingest-install"):
+        rc = card("r-desk", "Check the invoice page", "Read the date", risk=risk, autostart="1", rigNeed=CHROME)
+        mc_release_store.is_released = _rel
+        check(f"unreleased {risk} card: never told --isolate off", "--isolate off" in (skip({**rc, "autostart": ""}) or "--isolate off"), False)
+        mc_release_store.is_released = lambda card, profile, home=None: True
+        check(f"released {risk} card: no profile reaches it", mc_gates.card_needs_isolate_off(rc), True)
+        check(f"{risk}: never told --isolate off", "--isolate off" in (skip(rc) or "--isolate off"), False)
+finally:
+    mc_release_store.is_released = _rel
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)

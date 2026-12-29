@@ -1288,6 +1288,15 @@ def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False, *, deps
         if c_risk in ("ingest-install", "service-deploy"):  # never point an elevated-profile card at --isolate off
             return f"needs ssh to the Mac (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
         return "needs ssh to the Mac (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+    # Card autogrind-desktop-job-sandbox: the sandbox hides the desktop session, the Chrome sockets and the relay port.
+    words = getattr(deps, "mc_gates", mc_gates).card_needs_desktop(c, clean_task)
+    if words and _gate(ctx, "isolate-off"):
+        if isinstance(ctx.get("explain"), dict):
+            ctx["explain"]["hit"] = f"declared need: {words}"  # no «»: the menu would show the Host: line as the step
+        c_risk = str(c.get("risk") or "").strip().lower()
+        if c_risk in ("ingest-install", "service-deploy"):
+            return f"needs the signed-in Chrome or the desktop (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
+        return "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
     # A released ingest-install card installs through the host broker; the Mac stays out of reach for it too.
     why = None if ingest_released else getattr(deps, "mc_gates", mc_gates).card_sandbox_write_ro(seen, clean_task)
     if why and _gate(ctx, "host-ro-path"):

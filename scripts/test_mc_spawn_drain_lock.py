@@ -283,6 +283,49 @@ class DrainLock(unittest.TestCase):
                 self.assertIn(f"DRY would drop queued w0 (card w0: {why})" if why else "DRY would start queued w0",
                               self.drain())
 
+    def test_a_held_handoff_keeps_the_need_of_its_row_on_the_card(self):
+        """Card autogrind-desktop-job-sandbox: else the owner menu does not name Chrome and the card can start in the sandbox."""
+        import mc_gates
+        need = "the owner's signed-in Chrome on omarchy-rig"
+        first = self.m.read_jsonl(self.m.QUEUE)
+        items = {"items": self.cards}
+
+        def drain(row, card=(), head="", fails=()):
+            """The mc calls for card w0 when its hand-off is held; `head` is the header of the row's own task file."""
+            self.cards[:] = [{**c, **dict(card)} if c["id"] == "w0" else c for c in self.cards if c.get("id")]
+            with open(self.m.ITEMS, "w") as f:
+                json.dump(items, f)
+            path = os.path.join(TMP, "sweep-job.md")
+            with open(path, "w") as f:
+                f.write(f"# t\nFlow: short\n{head}\n")
+            rows = [dict(r) for r in first]
+            rows[0].update(handoff="sweep", task=path, **row)
+            rows[1].update(handoff="sweep", rigNeed="GPU")
+            self.m.write_jsonl(self.m.QUEUE, rows)
+            calls, real = [], self.m.run
+
+            def run(cmd, *a, **k):
+                if cmd[0] != self.m.MC:
+                    return real(cmd, *a, **k)
+                calls.append(cmd[1:5])
+                return subprocess.CompletedProcess(cmd, int(cmd[1] == "field" and cmd[3] in fails), "", "")
+            with mock.patch.object(self.m, "run", run), mock.patch.object(self.m, "post", lambda *a, **k: (False, "test")), \
+                    mock.patch.object(self.m, "launch_queued", lambda r: (False, "test")), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.m.drain_queue(False), 0)
+            self.assertNotIn("w1", [c[1] for c in calls])
+            self.assertEqual([c[0] for c in calls if c[1] == "w0"][-1:], ["set"], calls)
+            self.assertIn("signed-in Chrome or the desktop", calls[-1][3])
+            return calls
+        both = [["field", "w0", "rigNeed", need], ["field", "w0", "host", "rig"]]
+        self.assertEqual(drain({"rigNeed": need})[:-1], both)
+        self.assertEqual(drain({}, head=f"Host: rig ({need})")[:-1], both)  # only the header of the row's file, which the card does not name
+        self.assertTrue(mc_gates.card_needs_desktop({"rigNeed": both[0][3]}))
+        failed = drain({"rigNeed": need}, fails=("rigNeed",))
+        self.assertEqual(failed[:-1], [both[0], *both])  # tried twice
+        self.assertIn(f"The card field rigNeed could not be set to: {need}.", failed[-1][3])
+        self.assertEqual(drain({"rigNeed": need}, card={"rigNeed": "GPU", "host": "rig"})[:-1], [["field", "w0", "rigNeed", f"{need}; GPU"]])
+        self.assertEqual(drain({"rigNeed": need}, card={"rigNeed": need, "host": "rig"})[:-1], [])
+
     def test_handoff_reservation_uses_no_lane(self):
         """A --queue hand-off starts nothing, so its reservation is no rig job; the guard of a real start still is."""
         guard = {"pid": os.getpid(), "tsMs": NOW, "label": "w0", "card": "w0", "guard": True}

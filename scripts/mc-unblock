@@ -434,6 +434,8 @@ def own_gates(c, inp, wf):
             for h in mc_start_policy.field_press_holds(c, inp["now"] / 1000):
                 if h["rule"] not in {x["rule"] for x in out}:
                     add(h["rule"], h["reason"], h.get("eta"))
+            if "isolate-off" not in {x["rule"] for x in out} and mc_gates.card_needs_desktop(c, _task_head(c, 80)):
+                add("isolate-off", f"{mc_gates.DESKTOP_NEED}; Chief starts it outside the sandbox: mc-spawn --isolate off")  # card autogrind-desktop-job-sandbox
             _hard_risk_reasons = {
                 "secrets": "needs secrets/sign-in not on the rig",
                 "destructive": "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)",
@@ -582,11 +584,11 @@ def build_traces(inp):
     return out
 
 
-def _task_head(c):
-    """The first 20 lines of the card's task file ("" when none): its `Risk:` line counts for Start anyway."""
+def _task_head(c, lines=20):
+    """The first `lines` lines of the card's task file ("" when none): its `Risk:` line counts for Start anyway."""
     try:
         with open(mc_gates.task_file(c, MCDIR) or "", encoding="utf-8", errors="replace") as f:  # same file as the server
-            return "".join(f.readline() for _ in range(20))
+            return "".join(f.readline() for _ in range(lines))
     except (OSError, ValueError):
         return ""
 

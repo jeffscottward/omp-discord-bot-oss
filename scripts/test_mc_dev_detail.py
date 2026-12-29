@@ -123,6 +123,13 @@ class DevDetail(unittest.TestCase):
             self.assertIn(TITLE, sent[0]["decided"]["question"])
             self.assertNotIn("needs your yes", sent[0]["decided"]["question"])
 
+    def test_a_chrome_or_desktop_need_always_goes_to_the_owner(self):
+        """Card autogrind-desktop-job-sandbox: an earlier rule can hide this need behind the general hold text."""
+        for field, val in (("boat", "off (the owner's signed-in Chrome)"), ("host", "rig (the owner's signed-in Chrome)"), ("rigNeed", "desktop, rig files")):
+            card = {**CARD, field: val}
+            self.assertFalse(self.due(card)[0][0][0].get("devDetail"), field)
+            self.assertIn("it needs the signed-in Chrome or the desktop", rel.releasable_ask_payload(*self.due(card)[0][0])[1]["questions"][0]["question"])
+
     def test_the_decided_line_sends_the_card_to_chief_once(self):
         self.decided({"at": NOW - 1000})
         out, led = self.due()

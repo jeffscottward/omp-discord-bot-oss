@@ -558,6 +558,8 @@ def _display_reason(reason: str) -> str:
         return "it needs access on the rig that a normal job does not have"
     if _MAC_REASON.match(s):
         return "it needs access to the Mac that a normal job does not have"
+    if _DESKTOP_REASON.match(s):
+        return mc_gates.DESKTOP_NEED
     s = re.sub(r"\s*\((?:`?autostart(?:\s+1)?`?|(?:FIRSTMATE|Chief):\s*(?:fm|mc) field [^)]+)\)", "", s, flags=re.I).strip()
     return s or str(reason or "").strip()
 
@@ -798,6 +800,7 @@ HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so 
 HOST_NEED_DEV = "It needs access on the rig that a normal job does not have."
 HOST_NEEDS = (HOST_NEED, HOST_NEED_MAC, HOST_NEED_DEV)
 _MAC_REASON = re.compile(r"(?i)^needs ssh to the Mac")
+_DESKTOP_REASON = re.compile(r"(?i)^needs the signed-in Chrome or the desktop")
 _JARGON = re.compile(r"(?i)sandbox|isolat|bwrap|autogrind|(?:fm|mc)-spawn|broker|FIRSTMATE|(?-i:\bChief\b)")
 _JARGON_WORD = re.compile(r"[^\s(),;]*(?:" + _JARGON.pattern.replace("(?i)", "") + r")[^\s(),;]*", re.I)
 STEP_CAP = 640  # `mc receipt` stores 600 characters, so the owner reads the whole step in almost every menu
@@ -911,6 +914,8 @@ def host_words(card: dict[str, Any], reason: str = "", matched: str = "", task_t
         more.append("it needs root access")
     if mc_gates.MAC_NEED_RE.search(needs) and not re.search(r"(?i)\bmac\b", said):
         more.append("it needs the Mac")
+    if mc_gates.DESKTOP_NEED in needs:  # always, and last: host_run_approval reads exactly this end of the line
+        more.append(mc_gates.DESKTOP_NEED)
     return step, "; ".join(x for x in (uses, *more) if x)
 
 
@@ -921,7 +926,11 @@ def host_need(card: dict[str, Any], reason: str = "", matched: str = "") -> str:
 
 def _host_question(card: dict[str, Any], reason: str, matched: str = "") -> str:
     m = _OWN_STEP.match(str(reason or ""))
-    return _plain_question(card, HOST_NEED if m else host_need(card, str(reason or ""), matched), m.group(1) if m else "")
+    if not m:
+        return _plain_question(card, host_need(card, str(reason or ""), matched))
+    # The button starts the job with all its access, so his own step names the signed-in Chrome too (src/main/card-ask.ts does the same).
+    desktop = f"\nWhat it uses on the rig: {mc_gates.DESKTOP_NEED}." if mc_gates.card_needs_desktop(card, _task_text(card)) else ""
+    return _plain_question(card, HOST_NEED + desktop, m.group(1))
 
 
 def host_reason(gates: list[dict[str, Any]]) -> str:
@@ -936,7 +945,8 @@ def _host_needs(card: dict[str, Any], reason: str, matched: str, task: str) -> s
     the fixed example paths of a host-ro-path reason, and `matched` (a cut snippet; host_step finds its whole sentence)."""
     host = _HOST_LINE.search("\n".join(task.splitlines()[:20]))
     return "\n".join([*(x for x in reason.splitlines() if not x.startswith("edits a read-only host path")), host_step(card, matched, task)[0],
-                      str(card.get("t") or ""), mc_gates._own_note(str(card.get("n") or "")), _blocked_receipt(card)[0], host.group(1) if host else ""])
+                      str(card.get("t") or ""), mc_gates._own_note(str(card.get("n") or "")), _blocked_receipt(card)[0], host.group(1) if host else "",
+                      mc_gates.DESKTOP_NEED if mc_gates.card_needs_desktop(card, task) else ""])
 
 
 def host_approval(card: dict[str, Any], gates: list[dict[str, Any]]) -> str:
@@ -970,7 +980,7 @@ def dev_decision(card: dict[str, Any], gates: list[dict[str, Any]], now_s: float
     if not gates or not all(g.get("rule") in HOST_RULES and _DEV_REASON.match(str(g.get("reason") or "")) for g in gates):
         return ""
     (receipt, held_ms), task = _blocked_receipt(card), _task_text(card)
-    if (card.get("task") and not task) or (not held_ms and _receipt_unreadable(card)):
+    if (card.get("task") and not task) or (not held_ms and _receipt_unreadable(card)) or mc_gates.card_needs_desktop(card, task):
         return ""
     if not mc_dev_detail.card_is_dev_detail(card, receipt, task) or mc_gates.answered_other_than_yes(card):
         return ""

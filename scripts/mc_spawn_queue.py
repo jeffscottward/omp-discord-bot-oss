@@ -1205,9 +1205,32 @@ def queued_risk_gate(r, cards, *, deps):
         if c is None:
             return "gate check failed (card not in items.json)"  # fail closed: an unreadable items.json lists no card
         text = open(r.get("task") or "", encoding="utf-8", errors="replace").read(200_000) if r.get("task") else ""
-        return _call(deps, "autogrind_mod", autogrind_mod).queue_gate(c, text, deps.card_stack(c), by_id)  # the card's own stack, like autogrind
+        ag = _call(deps, "autogrind_mod", autogrind_mod)
+        gate = ag.queue_gate(c, text, deps.card_stack(c), by_id)  # the card's own stack, like autogrind
+        # Card autogrind-desktop-job-sandbox: a hand-off starts in the job sandbox, unless it was queued with --isolate off.
+        if not gate and str(r.get("isolate") or "").lower() != "off" and (
+                ag.mc_gates.card_needs_desktop(c, text) or ag.mc_gates.card_needs_desktop({"rigNeed": r.get("rigNeed")})):
+            return "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+        return gate
     except Exception as e:
         return f"gate check failed ({type(e).__name__}: {str(e)[:80]})"
+
+def row_desktop_need(r, card, *, deps):
+    """The card field rigNeed that keeps a need for the signed-in Chrome or the desktop which only queue row r or its task
+    file names, else None. The card and its own task file are all that the owner menu and the next start read."""
+    import mc_boat
+
+    def text(path):
+        try:
+            with open(path or "", encoding="utf-8", errors="replace") as f:
+                return f.read(200_000)
+        except OSError:
+            return ""
+    gates, card = _call(deps, "autogrind_mod", autogrind_mod).mc_gates, card or {}
+    if gates.card_needs_desktop(card, text(gates.task_file(card, os.path.dirname(deps.ITEMS)))):
+        return None
+    named = [t for t in mc_boat.declared_rig_needs({"rigNeed": r.get("rigNeed")}, text(r.get("task"))) if gates.card_needs_desktop({"rigNeed": t})]
+    return "; ".join(x for x in (*named[:1], str(card.get("rigNeed") or "")) if x) if named else None
 
 def queued_boat_only_wait(r, by_id, start_model=None, *, deps):
     """Card boat-only-guard-and-watchdog: why a boat-only queue entry (row boatOnly, or card boatOnly 1) must wait
@@ -1496,10 +1519,17 @@ def drain_queue(dry_run=False, *, deps):
     for r, gate in ([] if dry_run else gated):
         if gate.startswith("owner hold"):
             continue  # hold.json cards are never edited (owner rule); the entry only leaves the queue
+        card = by_id.get(r["card"]) or {}
+        need, lost = _call(deps, "row_desktop_need", row_desktop_need, r, card), ""
+        # Before the state: the owner menu and the next start read the need from the card. `host rig` keeps that start off Boat.
+        for key, val in [("rigNeed", need)] + [("host", "rig")] * (not card.get("host") and not card.get("boat")) if need else []:
+            if all(deps.run([deps.MC, "field", r["card"], key, val], check=False).returncode for _ in range(2)):
+                lost += f" The card field {key} could not be set to: {val}."
+                deps.log(f"queue: {r['card']}: could not write {key} (needs the signed-in Chrome or the desktop)")
         deps.run([deps.MC, "set", r["card"], "partial",
              f"🛡️ mc-spawn queue did not start this sweep hand-off ({r.get('handoff')}): autogrind's owner/risk rule "
              f"holds it: {gate}. Start it by hand (mc-spawn) only when that hold is wrong, or record the gate "
-             f"(mc field {r['card']} risk <value>); needs check", "--from", "planned,partial"], check=False)
+             f"(mc field {r['card']} risk <value>);{lost} needs check", "--from", "planned,partial"], check=False)
     for r in start:
         if dry_run:
             print(f"DRY would start queued {r['label']} (stack {r['stack']}, card {r.get('card') or '-'})"
@@ -1546,4 +1576,4 @@ def drain_queue(dry_run=False, *, deps):
     return 0
 
 _PURE_EXPORTS = ('EXIT_QUEUED', 'DEFAULT_CAPS', 'RESERVE_MAX_S', 'CI_WAIT', 'HANDOFF_CAP', 'QUEUE_MAX_ATTEMPTS', 'LAUNCH_HOLD_S', 'GH_TIMEOUT_S', 'REPO_RE', 'GITLAB_KEY', 'PR_OR_MR_RE', 'GITHUB_PR_RE', 'GITLAB_REPO_RE', 'GITLAB_CI_BAD', 'ORIG_TASK_RE', 'CI_RUNNING', 'CI_BAD', 'RUN_ID_RE', 'NEWEST_RUN_WINS', 'PRI_RANK')
-_STATEFUL_EXPORTS = ('slots_lock', 'stack_caps', '_autogrind_conf', '_usage_max', '_handoff_per_run', 'handoff_hold', '_receipt', 'slot_freed_ms', 'ci_wait_ms', 'ci_ledger', '_save_ci_ledger', 'ci_key', 'ci_wait_done', 'ci_target', 'ci_folder_repo', 'gitlab_get', 'gitlab_ci_state', 'pipelines_state', 'ci_state', 'current_checks', 'rollup_state', '_orig_task', '_read_task_with_orig', '_card_for_boat', 'resume_task', 'queue_entry', 'cap_check', 'card_rank', 'enqueue', 'report_queued', 'requeue_front', 'run_queued', 'queued_cmd', 'launch_queued', 'ci_watch', 'ci_open_blockers', 'ci_watch_one', 'ci_late_blocker', 'ci_alert', 'ci_resume_path', 'ci_requeue', 'autogrind_mod', 'queued_risk_gate', 'queued_boat_only_wait', 'queued_claims_held', 'drain_queue')
+_STATEFUL_EXPORTS = ('slots_lock', 'stack_caps', '_autogrind_conf', '_usage_max', '_handoff_per_run', 'handoff_hold', '_receipt', 'slot_freed_ms', 'ci_wait_ms', 'ci_ledger', '_save_ci_ledger', 'ci_key', 'ci_wait_done', 'ci_target', 'ci_folder_repo', 'gitlab_get', 'gitlab_ci_state', 'pipelines_state', 'ci_state', 'current_checks', 'rollup_state', '_orig_task', '_read_task_with_orig', '_card_for_boat', 'resume_task', 'queue_entry', 'cap_check', 'card_rank', 'enqueue', 'report_queued', 'requeue_front', 'run_queued', 'queued_cmd', 'launch_queued', 'ci_watch', 'ci_open_blockers', 'ci_watch_one', 'ci_late_blocker', 'ci_alert', 'ci_resume_path', 'ci_requeue', 'autogrind_mod', 'queued_risk_gate', 'row_desktop_need', 'queued_boat_only_wait', 'queued_claims_held', 'drain_queue')

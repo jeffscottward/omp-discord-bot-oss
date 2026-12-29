@@ -338,6 +338,23 @@ def note_needs_isolate_off(note):
     return bool(_NOTE_SANDBOX_TAG_RE.search(clean) or HOST_RUN_WORDS_RE.search(clean) or ISOLATE_OFF_NOTE.search(clean))
 
 
+# Card autogrind-desktop-job-sandbox: what an owner menu says about this access; his yes covers it only when the menu said so.
+DESKTOP_NEED = "it needs the signed-in Chrome or the desktop"
+_DESKTOP_SAID = re.compile(r"(?m)^What it uses on the rig: (?:.*; )?" + DESKTOP_NEED + r"\.$")
+
+
+def card_needs_desktop(c, task_text=""):
+    """The words with which card c or its task header declares a need for the signed-in Chrome or the desktop, else None
+    (mc_boat.hidden_desktop_need). No sandbox profile reaches them."""
+    if not isinstance(c, dict) or not (any(c.get(k) for k in ("rigNeed", "host", "boat")) or "host" in str(task_text or "").lower()):
+        return None
+    try:
+        import mc_boat
+    except ImportError:  # a copy of this file alone
+        return None
+    return mc_boat.hidden_desktop_need(c, str(task_text or ""))
+
+
 def card_needs_isolate_off(c, rec=None):
     """True when card c requires an unsandboxed host run (--isolate off) or host system/root paths."""
     if not isinstance(c, dict):
@@ -371,7 +388,7 @@ def card_needs_isolate_off(c, rec=None):
             return True
     if HOST_ONLY_TITLE.search(str(c.get("t") or "")):
         return True
-    if card_needs_mac(c):  # no sandbox profile, elevated or not, reaches the Mac
+    if card_needs_mac(c) or card_needs_desktop(c):  # no sandbox profile, elevated or not, reaches the Mac or the desktop
         return True
     return False
 
@@ -1321,6 +1338,8 @@ def host_run_approval(it, needs, step="", need_lines=(), held_ms=0, bot_dir=None
         ours = ours and (not held_ms or (bool(step) and f"The step: {step}.\n" in text))
         theirs = bool(paths and linked) and linked in _ask_set_ids(x) and _plain_host_yes(label)
         known = rig_paths(seen)
+        if DESKTOP_NEED in needs and not _DESKTOP_SAID.search(text):  # also for the same receipt: he never read that access
+            continue
         if not same_block and (not (ours or theirs) or any(not _names_path(seen, known, p) for p in paths) \
                 or (HOST_ROOT_SYSTEM_RE.search(needs) and not HOST_ROOT_SYSTEM_RE.search(seen)) \
                 or (MAC_NEED_RE.search(needs) and not re.search(r"(?i)\bmac\b", seen))):

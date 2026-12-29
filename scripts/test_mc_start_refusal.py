@@ -8,6 +8,7 @@ import importlib.util
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -128,6 +129,25 @@ class Policy(unittest.TestCase):
         self.assertFalse(UB.startable(t))
         self.assertIn("⛔ needs unsandboxed host run: Chief starts it after a check.", UB.start_block(t))
         self.assertNotIn("▶️ Start it", UB.start_block(t))
+
+    def test_desktop_need(self):
+        """Card autogrind-desktop-job-sandbox: endpoint and page refuse a sandboxed start, also when only the task header names it."""
+        need = "rig desktop: the owner's signed-in Chrome on omarchy-rig"
+        head = f"# Task\nFlow: short\nHost: rig ({need})\n"
+        for risk in (None, "service-deploy", "ingest-install"):
+            c = {"id": "d", "s": "planned", "rigNeed": need, **({"risk": risk, "autostart": "1"} if risk else {})}
+            self.assertEqual(klass(P.press_refusal(c, [], SAT)), "isolate-off", risk)
+        c = {"id": "d", "s": "planned"}
+        self.assertEqual(klass(P.press_refusal(c, [], SAT, task_text=head)), "isolate-off")
+        self.assertIsNone(P.press_refusal(c, [], SAT, task_text="Host: rig (headless Chrome)\n"))
+        window = [{"rule": "svc-window", "reason": "service deploy starts only after close", "eta": ETA}]
+        svc = {"id": "s", "risk": "service-deploy", "autostart": "1"}
+        self.assertEqual(P.armable(window, svc, now=TUE), [])
+        self.assertIsNone(P.armable(window, svc, task_text=head, now=TUE))
+        with mock.patch.object(UB, "_task_head", lambda card, lines=20: head):
+            self.assertIn("isolate-off", {g["rule"] for g in page_gates({"id": "p", "s": "partial"}, SAT)})
+        with mock.patch.object(UB, "_task_head", lambda card, lines=20: ""):
+            self.assertNotIn("isolate-off", {g["rule"] for g in page_gates({"id": "p", "s": "partial"}, SAT)})
 
     def test_same_tag_reading_as_autogrind(self):
         for tg in (["autostart"], [" Autostart "], "kb autostart", "autostart:no", "no_autostart", '["kb","autostart"]', None, ""):

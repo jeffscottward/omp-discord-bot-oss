@@ -1616,9 +1616,9 @@ def derive_place(why, note, place, root=None, caller_repo=None, title=""):
     return out
 
 def _rig_need(text):
-    """Named rig need in text (mc_boat.named_rig_need), else None; None when mc_boat cannot load (Boat first)."""
+    """Named rig need in free text (mc_boat.note_rig_need), else None; None when mc_boat cannot load (Boat first)."""
     fb = _load_mc_boat()
-    return fb.named_rig_need(text) if fb is not None else None
+    return getattr(fb, "note_rig_need", fb.named_rig_need)(text) if fb is not None else None
 
 def _words(t):
     return {w for w in re.findall(r"[a-z0-9]{4,}", str(t or "").lower()) if w not in _STOP}

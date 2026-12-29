@@ -21,7 +21,7 @@
 | `src/format` | 19 | 5477 |
 | `src/jobs` | 25 | 8016 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 12 | 3055 |
+| `src/main` | 12 | 3058 |
 | `src/mirror` | 12 | 3619 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
@@ -124,7 +124,7 @@ None (0 strongly connected components of size > 1).
 | `src/ask/decider.ts` | 586 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
-| `src/main/card-ask.ts` | 548 |
+| `src/main/card-ask.ts` | 551 |
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/ask/askgate.ts` | 523 |
@@ -133,8 +133,8 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 96 (82641 lines)
-- **Internal import edges:** 272 (203 top-level, 69 lazy)
+- **Python modules (deduped):** 96 (82763 lines)
+- **Internal import edges:** 273 (203 top-level, 70 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
 - **Python files > 500 lines:** 49
@@ -150,7 +150,7 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/mc_boat.py` | 5922 |
+| `scripts/mc_boat.py` | 5974 |
 | `scripts/mc_isolate.py` | 3859 |
 | `scripts/mc_host_gate.py` | 3317 |
 | `kit/bin/mc` | 3275 |
@@ -159,9 +159,9 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc_push_broker.py` | 2187 |
 | `kit/bin/mc-stallheal` | 2108 |
 | `kit/bin/mc-autoclear` | 2082 |
-| `scripts/mc-unblock` | 1941 |
+| `scripts/mc-unblock` | 1943 |
 | `scripts/mc_autogrind_text.py` | 1899 |
-| `scripts/mc_gates.py` | 1846 |
+| `scripts/mc_gates.py` | 1865 |
 | `scripts/mc-harness-evals` | 1809 |
 | `kit/bin/mc_prguard.py` | 1791 |
 | `kit/bin/mc_orphans.py` | 1625 |

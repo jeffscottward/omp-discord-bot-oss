@@ -246,9 +246,24 @@ _ACTIVE_GH_CI_STATES = frozenset({"ready", "ci-pending", "ci-failing"})
 # Card boat-override-guard (owner 2026-11-27): Boat first. A rig override (`--boat off`, card host=rig/boat=off, task
 # `Host: rig`) counts only when it names a rig need from the AGENTS.md list; a bare override logs a warning and the
 # job routes to Boat. "Boat fallback" covers the rig-as-fallback cases (Boat lanes full, a Boat sandbox limitation).
+# Card autogrind-desktop-job-sandbox: the ways a job names the owner's signed-in Chrome or the browser relay to it.
+SIGNED_IN_CHROME = (
+    r"\b(?:signed|logged)[- ]?in(?:to)?\b(?:\s+[\w'’-]+){0,3}?\s+(?:chrome|browser)\b"
+    r"|\b(?:chrome|browser)\b(?:\s+[\w'’-]+){0,3}?\s+\(?(?:signed|logged)[- ]?in(?:to)?\b"
+    r"|\b(?:owner['’]s|his|rig(?:['’]s)?)\s+(?:own\s+)?(?:google\s+)?(?:chrome|browser)\b(?!\s+tests?\b)"
+    r"|\bchrome\s+(?:tab\s+|session\s+|window\s+)?on\s+(?:the\s+rig|omarchy-rig)(?![\w-])"
+    r"|\b(?:browser|chrome|omp)[\s-]relay\b"
+)
+_DESKTOP_WORDS = r"\b(?:desktop|hyprland|hyprctl|waybar|wayland|omarchy menu|screenshots? of the rig|drive-screen)\b"
+# Headless Chrome runs in each sandbox, so it is no need for the desktop or the signed-in Chrome.
+_HEADLESS_RE = re.compile(
+    r"(?<!non-)(?<!non )\bheadless(?:\s+(?!(?:and|then|the|with|owner|his|signed|logged)\b)[\w'’-]+){0,2}?\s+(?:chrome|chromium|browser)\b"
+    r"(?:\s+on\s+(?:the\s+rig|omarchy-rig)(?![\w-]))?"
+    # "rig Chrome, headless": the word ends the phrase, and it is not the owner's or the signed-in Chrome.
+    r"|(?<!in )(?<!in google )(?<!s )\b(?:rig\s+)?(?:chrome|chromium|browser)(?:\s+on\s+(?:the\s+rig|omarchy-rig))?[\s,(]+headless(?=\s*(?:$|[,;.)]))", re.I)
 RIG_NEEDS: tuple[tuple[str, re.Pattern], ...] = (
     ("GPU", re.compile(r"\b(?:gpu|cuda|nvidia|vram)\b", re.I)),
-    ("desktop", re.compile(r"\b(?:desktop|hyprland|hyprctl|waybar|wayland|omarchy menu|screenshots? of the rig)\b", re.I)),
+    ("desktop", re.compile(_DESKTOP_WORDS, re.I)),  # named_rig_needs adds the signed-in Chrome
     ("audio", re.compile(r"\b(?:audio|pipewire|tts|asr|whisper|cohere[- ]transcribe|speech[- ]to[- ]text|transcri(?:be|ption) (?:server|model|socket))\b", re.I)),
     ("Herdr", re.compile(r"\bherdr\b", re.I)),
     ("rig systemd units", re.compile(r"\b(?:systemd|systemctl|journalctl)\b|(?<![\w@-])\w[\w@-]*\.(?:service|timer)\b|\b(?:systemd |user |rig )(?:units?|timers?)\b", re.I)),
@@ -281,22 +296,33 @@ RIG_NEEDS: tuple[tuple[str, re.Pattern], ...] = (
 )
 
 
+_SIGNED_IN_CHROME_RE = re.compile(SIGNED_IN_CHROME, re.I)
+DESKTOP_GUESS = "desktop: guess from the note"
 _KB_SIZE_UNIT_RE = re.compile(r"\b\d+(?:\.\d+)?[\s-]*kb\b", re.I)
+
+
+def _cut_no_need(text: str) -> str:
+    """`text` without headless Chrome, page sizes and the things that it says are not needed."""
+    return _NO_DESKTOP_RE.sub(" ¦ ", _NOT_WITHOUT_RE.sub(" needs ", _HEADLESS_RE.sub(" ¦ ", text)))
 
 
 def named_rig_need(text: str | None) -> str | None:
     """Return the first rig need named in `text` (canonical label), else None."""
-    t = _KB_SIZE_UNIT_RE.sub(" ", str(text or ""))
-    for name, rx in RIG_NEEDS:
-        if rx.search(t):
-            return name
-    return None
+    return next(iter(named_rig_needs(text)), None)
 
 
 def named_rig_needs(text: str | None) -> list[str]:
     """Every rig need named in `text` (named_rig_need gives only the first)."""
     t = _KB_SIZE_UNIT_RE.sub(" ", str(text or ""))
-    return [name for name, rx in RIG_NEEDS if rx.search(t)]
+    return [name for name, rx in RIG_NEEDS if rx.search(t) or (name == "desktop" and _SIGNED_IN_CHROME_RE.search(_cut_no_need(t)))]
+
+
+def note_rig_need(text: str | None) -> str | None:
+    """named_rig_need for free text (`mc add` guesses host and rigNeed from the card note). Words about the signed-in Chrome or
+    the relay do not count there: a note often only talks about them. A guessed `desktop` is marked, so it holds no card."""
+    t = _SIGNED_IN_CHROME_RE.sub(" ¦ ", str(text or ""))
+    need = named_rig_need(t)
+    return DESKTOP_GUESS if need == "desktop" else need
 
 
 def declared_rig_needs(card: dict | None = None, task_text: str = "", rig_need: str | None = None) -> list[str]:
@@ -309,6 +335,32 @@ def declared_rig_needs(card: dict | None = None, task_text: str = "", rig_need: 
     for val in (host, *(m.group(1).strip().strip("*`") for m in _TASK_HOST_RE.finditer(task_header_lines(task_text)))):
         texts += [_HOST_RIG_RE.sub("", val, count=1)] if _HOST_RIG_RE.match(val) else []
     return [t for t in (str(t or "").strip(" ()[].,;:-") for t in texts) if t]
+
+
+_HIDDEN_DESKTOP_RE = re.compile(r"(?<![\w./-])(?<!docker )" + _DESKTOP_WORDS + r"(?!-medic)", re.I)
+# "cannot run without the signed-in Chrome" and "Boat has no signed-in Chrome" are needs, no negations.
+_NOT_WITHOUT_RE = re.compile(
+    r"\b(?:cannot|can['’]?t|not|nothing|won['’]t|doesn['’]t|don['’]t|impossible|fails?|useless|blocked)\s+(?:[\w'’-]+\s+){0,3}?without\b"
+    r"|\b(?:boat|sandbox(?:es)?|cloud)\s+(?:jobs?\s+)?(?:(?:has|have)\s+no|do(?:es)?(?:n['’]t|\s+not)\s+have)\b", re.I)
+_NO_DESKTOP_RE = re.compile(
+    r"\bdesktop session, core dumps\b"  # Desktop Medic: its jobs read crash records, not the desktop session
+    r"|\b(?:no|not|never|without)\s+(?:(?!\b(?:and|as|but|because|since|so|needs?|requires?|uses?)\b|\s-\s)[^,;:.()/+–—\n])*"
+    r"|(?<![\w'’-])[\w'’-]+(?:\s+(?!(?:and|but|so|where|which|that|because|since|needs?)\b)[\w'’-]+){0,4}?\s+not\s+(?:needed|required|necessary|used)\b"
+    r"|(?<!live )\bdesktop(?=\s*(?:(?:and|or|/|\+|&|,)\s*(?:phone|mobile|tablet)\b|\d|(?:view(?:port)?|width|size|layout|breakpoint)s?\b|screenshots\b))",
+    re.I)
+
+
+def hidden_desktop_need(card: dict | None, task_text: str = "") -> str | None:
+    """Card autogrind-desktop-job-sandbox: the words with which the job declares a need for the signed-in Chrome, the relay or
+    the desktop, which no job sandbox reaches, else None. Only declared needs count, no guess of `mc add` (DESKTOP_GUESS)."""
+    for text in declared_rig_needs(card, task_text):
+        if text == DESKTOP_GUESS:
+            continue
+        text = _cut_no_need(text)
+        m = _SIGNED_IN_CHROME_RE.search(text) or _HIDDEN_DESKTOP_RE.search(text)
+        if m:
+            return m.group(0)
+    return None
 
 
 def is_boat_fallback_need(text: str | None) -> bool:

@@ -61,6 +61,27 @@ class NamedNeed(unittest.TestCase):
                   "update screen reader labels", "ssh key docs"):
             self.assertIsNone(mc_boat.named_rig_need(t), t)
 
+    def test_signed_in_chrome_is_a_rig_need(self):
+        """Card autogrind-desktop-job-sandbox: this text went to Boat, which has no access to the owner's Chrome."""
+        for t in ("signed-in Google Chrome on the rig", "the owner's Chrome", "OMP browser relay", "logged-in Chrome for Instagram",
+                  "headless checks, then the owner's signed-in Chrome"):
+            self.assertEqual(mc_boat.named_rig_need(t), "desktop", t)
+            self.assertEqual(mc_boat.guard_boat_off("off", t), ("off", None), t)
+            env, why = mc_boat.explain_boat_route("off", None, rig_need=t, task_text="Fix it", **KW)
+            self.assertIsNone(env, why)
+            self.assertIsNone(mc_boat.explain_boat_route("auto", None, card={"id": "x", "host": "rig", "rigNeed": t}, task_text="Fix it", **KW)[0], t)
+        for t in ("headless Chrome on the rig", "takes headless rig Chrome dark screenshots", "browser tests", "the agent viewer login",
+                  "rig browser tests", "Chrome on the rig, headless", "no signed-in Chrome"):
+            self.assertIsNone(mc_boat.named_rig_need(t), t)
+        self.assertEqual(mc_boat.named_rig_need("headless GPU rendering in Chrome"), "GPU")
+        self.assertEqual(mc_boat.named_rig_need("drive-screen"), "desktop")
+
+    def test_free_text_of_mc_add_guesses_no_chrome_need(self):
+        for t in ("Read the date in the owner's signed-in Chrome on the rig", "Fix the browser relay docs; found on the rig"):
+            self.assertIsNone(mc_boat.note_rig_need(t), t)
+        self.assertEqual(mc_boat.note_rig_need("Fix the waybar plugin on the rig"), mc_boat.DESKTOP_GUESS)
+        self.assertEqual(mc_boat.note_rig_need("GPU test on the rig"), "GPU")
+
 
 class GuardBoatOff(unittest.TestCase):
     def test_bare_off_routes_auto(self):

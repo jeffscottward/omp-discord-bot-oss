@@ -83,6 +83,8 @@ export const visible = (s: string): string =>
   s.replace(/(?!\u200d)\p{Cf}/gu, "").replace(/\s+/g, " ").replace(/~{2,}/g, "~").replace(/\|{2,}/g, "|").trim();
 /** What a rig access menu says first; scripts/mc_releasable.py HOST_NEED is the same sentence. */
 export const HOST_NEED = "It needs access on the rig that a normal job does not have, so it needs your yes.";
+/** The end of `uses` for the signed-in Chrome or the desktop; scripts/mc_gates.py DESKTOP_NEED is the same sentence. */
+export const DESKTOP_NEED = "it needs the signed-in Chrome or the desktop";
 const HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes.";
 const SANDBOX_WALLS: Record<string, true> = { "host-ro-path": true, "isolate-off": true };
 
@@ -262,6 +264,7 @@ export function buildCardAskPayload(
       (own ? `\nWhy I ask: ${visible(own.slice(0, 220))}` : "") +
       (!own && info.step ? `\nThe step: ${info.step}.` : "") +
       (!own && info.uses ? `\nWhat it uses on the rig: ${info.uses}.` : "") +
+      (own && info.uses?.endsWith(DESKTOP_NEED) ? `\nWhat it uses on the rig: ${DESKTOP_NEED}.` : "") +
       `\nCard: \`${cid}\``;
     options = [
       {

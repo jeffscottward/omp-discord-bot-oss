@@ -123,7 +123,7 @@ def armable(gates, c=None, task_text="", now=None):
     th = time_gate_holds(c, gates, now)
     if not th:
         return None
-    if mc_gates.card_needs_isolate_off(c) or any(g.get("rule") in ("isolate-off", "host-ro-path")
+    if mc_gates.card_needs_isolate_off(c) or mc_gates.card_needs_desktop(c, task_text) or any(g.get("rule") in ("isolate-off", "host-ro-path")
                                                  for g in list(gates or ()) + field_press_holds(c, now, task_text=task_text)):
         return None
     risk = str((c or {}).get("risk") or "").strip().lower()
@@ -186,7 +186,7 @@ def field_press_holds(c, now=None, task_text=""):
                            "(owner 11-16: no deploy in market hours)"}]
     if str(c.get("window") or "").strip().lower() == "remotevps-deploy" and mc_gates.window_closed(c, _secs(now)):
         return [{"rule": "window", "reason": "waits for the remotevps-deploy window", "eta": _next_open(now)}]
-    if mc_gates.card_needs_isolate_off(c):
+    if mc_gates.card_needs_isolate_off(c) or mc_gates.card_needs_desktop(c, task_text):
         return [{"rule": "isolate-off", "reason": "needs unsandboxed host run", "eta": None}]
     # Card autogrind-host-rig-taskwriter: a press starts the job in the same sandbox, which cannot write a lessons file
     # or a read-only rig path (mc_gates.card_sandbox_write_ro, read from card + task text when supplied, so the trace

@@ -8,6 +8,7 @@ import {
   buildCardAskPayload,
   PLAIN_WALL,
   HOST_NEED,
+  DESKTOP_NEED,
   createCardAskHandler,
   displayReason,
   findOpenAskForCard,
@@ -326,6 +327,10 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     const own = buildCardAskPayload({ id: "o", t: "T" }, { ...step, reason: "needs your yes: it touches keys" }, 1_797_450_000_000).text;
     expect(own).toContain("Why I ask: it touches keys");
     expect(own).not.toContain("The step:");
+    expect(own).not.toContain("What it uses");
+    const chrome = buildCardAskPayload({ id: "o", t: "T" }, { ...step, reason: "needs your yes: it touches keys", uses: `GPU; ${DESKTOP_NEED}` }, 1_797_450_000_000).text;
+    expect(chrome).toContain(`What it uses on the rig: ${DESKTOP_NEED}.`);
+    expect(readFileSync(join(import.meta.dir, "..", "..", "scripts", "mc_gates.py"), "utf8")).toContain(`DESKTOP_NEED = "${DESKTOP_NEED}"`);
 
     // Missing unblock/gates files: card.risk service-deploy & ingest-install map to release walls
     const missing = join(dir, "nope.json");

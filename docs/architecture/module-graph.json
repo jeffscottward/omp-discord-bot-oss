@@ -182,7 +182,7 @@
     },
     {
       "path": "src/main/card-ask.ts",
-      "lines": 548
+      "lines": 551
     },
     {
       "path": "src/format/links.ts",
@@ -240,7 +240,7 @@
     },
     "src/main": {
       "modules": 12,
-      "lines": 3055
+      "lines": 3058
     },
     "src/mirror": {
       "modules": 12,
@@ -2562,7 +2562,7 @@
     {
       "path": "src/main/card-ask.ts",
       "cluster": "src/main",
-      "lines": 548,
+      "lines": 551,
       "imports": [
         "src/ask/ask.ts",
         "src/http.ts",
@@ -7736,10 +7736,10 @@
       "kit/bin"
     ],
     "moduleCount": 96,
-    "totalLines": 82641,
-    "edgeCount": 272,
+    "totalLines": 82763,
+    "edgeCount": 273,
     "topLevelEdgeCount": 203,
-    "lazyEdgeCount": 69,
+    "lazyEdgeCount": 70,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7769,7 +7769,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 5922
+        "lines": 5974
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7805,7 +7805,7 @@
       },
       {
         "path": "scripts/mc-unblock",
-        "lines": 1941
+        "lines": 1943
       },
       {
         "path": "scripts/mc_autogrind_text.py",
@@ -7813,7 +7813,7 @@
       },
       {
         "path": "scripts/mc_gates.py",
-        "lines": 1846
+        "lines": 1865
       },
       {
         "path": "scripts/mc-harness-evals",
@@ -7828,7 +7828,15 @@
         "lines": 1625
       },
       {
+        "path": "scripts/mc_spawn_queue.py",
+        "lines": 1579
+      },
+      {
         "path": "scripts/mc_autogrind_repo.py",
+        "lines": 1571
+      },
+      {
+        "path": "scripts/mc_autogrind_rules.py",
         "lines": 1571
       },
       {
@@ -7836,16 +7844,8 @@
         "lines": 1568
       },
       {
-        "path": "scripts/mc_autogrind_rules.py",
-        "lines": 1562
-      },
-      {
         "path": "scripts/mc-autogrind",
         "lines": 1561
-      },
-      {
-        "path": "scripts/mc_spawn_queue.py",
-        "lines": 1549
       },
       {
         "path": "scripts/mc-spawn",
@@ -7857,7 +7857,7 @@
       },
       {
         "path": "scripts/mc_releasable.py",
-        "lines": 1261
+        "lines": 1271
       },
       {
         "path": "scripts/mc_host_steps.py",

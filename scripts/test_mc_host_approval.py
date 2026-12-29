@@ -171,6 +171,44 @@ class HostApproval(unittest.TestCase):
                 self.assertNotIn("lessons", q)  # an example in the fixed reason, no need of this card
                 self.assertEqual(self.due({**card, "n": "📨 answered 10:11: Release: start it"}, gates=gates)[0], [])
 
+    def test_a_yes_covers_the_signed_in_chrome_only_when_the_menu_named_it(self):
+        """Card autogrind-desktop-job-sandbox."""
+        hold = {**HOLD, "reason": "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)",
+                "matched": "declared need: signed-in Chrome"}
+        self.task("Host: rig\n")
+        card = {**CARD, "s": "planned", "n": "Read the plan page", "src": "", "rigNeed": "GPU, desktop"}
+        q = self.yes_on_our_menu(card, (hold,))["question"]
+        self.assertIn(f"What it uses on the rig: {mc_gates.DESKTOP_NEED}.", q)
+        self.assertNotIn("The step:", q)
+        self.assertNotIn("sandbox", q)
+        self.assertEqual(self.due(card, gates=(hold,))[0], [])  # this yes counts
+        plain = {**card, "rigNeed": "GPU"}
+        self.yes_on_our_menu(plain)
+        self.assertEqual(self.due(plain)[0], [])
+        self.assertEqual(len(self.due(card, gates=(hold,))[0]), 1)  # that menu did not name Chrome
+        self.receipt("Left: the billing page. It needs an unsandboxed host run.")
+        self.yes_on_our_menu(plain)
+        self.assertEqual(len(self.due(card, gates=(hold,))[0]), 1)  # nor for the same receipt
+        os.remove(os.path.join(self.tmp.name, "receipts", f"{CID}.json"))
+        for title, host in (("Fix the OMP browser relay docs", "Host: rig\n"), (CARD["t"], "Host: rig (GPU, no signed-in Chrome)\n")):
+            with self.subTest(title=title, host=host):  # words in the title or a denial are no access that he allowed
+                self.task(host)
+                self.yes_on_our_menu({**plain, "t": title})
+                self.assertEqual(len(self.due({**card, "t": title}, gates=(hold,))[0]), 1)
+        for host, need in (("Host: rig (rig desktop: the owner's signed-in Chrome)\n", ""), ("Host: rig (signed-in Google account)\n", "desktop session"),
+                           ("Host: rig (GPU, no signed-in Chrome)\n", "hyprctl and drive-screen")):
+            with self.subTest(host=host):  # one yes is enough: no endless menus
+                self.task(host)
+                self.receipt("Left: compare the invoice in his browser. It needs an unsandboxed host run.")
+                self.assertIn(mc_gates.DESKTOP_NEED, self.yes_on_our_menu({**card, "rigNeed": need}, (hold,))["question"])
+                self.assertEqual(self.due({**card, "rigNeed": need}, gates=(hold,))[0], [])
+        self.assertEqual(rel._display_reason(hold["reason"]), mc_gates.DESKTOP_NEED)
+        own = {**HOLD, "reason": "needs your yes: it touches keys or a sign-in"}
+        self.task("Host: rig\n")
+        self.assertIn(mc_gates.DESKTOP_NEED, self.yes_on_our_menu(card, (own,))["question"])
+        self.assertNotIn(mc_gates.DESKTOP_NEED, self.yes_on_our_menu(plain, (own,))["question"])
+        self.assertIsNone(rel._DEV_REASON.match(hold["reason"]))  # code never decides this access for him
+
     def test_a_yes_that_does_not_count_gets_a_new_menu_not_the_old_answer(self):
         self.receipt()
         qid = lambda due: rel.releasable_ask_payload(*due[0])[1]["questions"][0]["id"]
