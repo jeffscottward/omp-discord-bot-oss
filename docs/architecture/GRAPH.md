@@ -4,29 +4,29 @@
 
 ## Summary
 
-- **Source modules:** 246
-- **Internal dependency edges:** 739
+- **Source modules:** 248
+- **Internal dependency edges:** 747
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 50
+- **Files > 500 lines:** 51
 
 ## Domain Clusters
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10806 |
+| `src` | 5 | 10805 |
 | `src/ask` | 27 | 8550 |
 | `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
-| `src/format` | 19 | 5477 |
-| `src/jobs` | 25 | 8016 |
+| `src/format` | 21 | 5887 |
+| `src/jobs` | 25 | 8022 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 12 | 3058 |
 | `src/mirror` | 12 | 3621 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
-| `src/providers` | 15 | 2792 |
-| `src/router` | 11 | 3750 |
+| `src/providers` | 15 | 2820 |
+| `src/router` | 11 | 3751 |
 | `src/runtime` | 5 | 2053 |
 | `src/security` | 13 | 2716 |
 | `src/skilleval` | 8 | 3625 |
@@ -60,11 +60,11 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9300 |
+| `src/main.ts` | 148 | 0 | 9299 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1837 |
 | `src/http.ts` | 16 | 3 | 765 |
-| `src/format/outbound.ts` | 13 | 3 | 620 |
+| `src/format/outbound.ts` | 13 | 4 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/main/pane-inspect.ts` | 12 | 1 | 393 |
 | `src/board/stackqueue.ts` | 11 | 2 | 408 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9300 |
+| `src/main.ts` | 9299 |
 | `src/mirror/mirror.ts` | 1837 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
@@ -91,10 +91,10 @@ None (0 strongly connected components of size > 1).
 | `src/board/needsyou.ts` | 1032 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/ownerprompts.ts` | 960 |
-| `src/router/fastroute.ts` | 931 |
+| `src/router/fastroute.ts` | 932 |
 | `src/router/router.ts` | 917 |
 | `src/board/queued.ts` | 912 |
-| `src/jobs/sessioncmds.ts` | 897 |
+| `src/jobs/sessioncmds.ts` | 903 |
 | `src/core/redact.ts` | 872 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 869 |
@@ -117,6 +117,7 @@ None (0 strongly connected components of size > 1).
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
 | `src/format/outbound.ts` | 620 |
+| `src/format/chartrender.ts` | 617 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 600 |
 | `src/security/secretdrop.ts` | 593 |

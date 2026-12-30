@@ -4,6 +4,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type MessageMedia, withDiagrams } from "../format/answermedia.ts";
+import { diagramNotice, findCharts, hideDiagrams, mermaidBlock } from "../format/chartrender.ts";
 import { splitMessage } from "../format/split.ts";
 
 export const LOCAL_MODEL_URL = process.env.OMP_LOCAL_MODEL_URL ?? "http://127.0.0.1:8091";
@@ -61,7 +63,9 @@ export type Out = { edit(text: string): Promise<void> };
 export type Deps = {
   stateDir: string;
   fetch?: typeof fetch;
-  send(text: string): Promise<Out>;
+  send(text: string, files?: MessageMedia["files"]): Promise<Out>;
+  /** Tests: how the diagrams of the finished reply are drawn. */
+  media?: (text: string) => Promise<MessageMedia>;
   log?(s: string): void;
   editEveryMs?: number;
   /** Abort when the server sends nothing for this long (default 2 min), so a stalled stream cannot block the channel. */
@@ -122,7 +126,7 @@ export class LocalModelChat {
     let content = "", reasoning = "", last = 0, shown = "";
     const every = this.d.editEveryMs ?? 1500; // Discord: ~5 edits / 5 s per channel; stay well under
     const flush = async (done: boolean) => {
-      const t = render(content, reasoning, done);
+      const t = hideDiagrams(render(content, reasoning, done));
       const first = splitMessage(t)[0]!;
       if (first !== shown) { shown = first; await out.edit(first).catch((e) => this.d.log?.(`local-model edit: ${(e as Error).message}`)); }
       last = Date.now();
@@ -151,9 +155,28 @@ export class LocalModelChat {
     } finally {
       clearTimeout(idle);
     }
-    const parts = splitMessage(render(content, reasoning, true));
-    await out.edit(parts[0]!).catch(() => {});
-    for (const p of parts.slice(1)) await this.d.send(p);
-    if (content.trim()) this.save([...hist, { role: "assistant", content: cleanToolMarkup(content) }]);
+    // Saved before the sends: a failed send must not lose the turn, and a failed save must not lose the reply.
+    try {
+      if (content.trim()) this.save([...hist, { role: "assistant", content: cleanToolMarkup(content) }]);
+    } catch (e) {
+      this.d.log?.(`local-model history not saved: ${(e as Error).message}`);
+    }
+    // Card discord-mermaid-always-image: diagrams become pictures in one more message (an edit cannot carry them).
+    // No source page: the text of this channel stays local.
+    const reply = render(content, reasoning, true);
+    const media = await (this.d.media ?? ((t: string) => withDiagrams(t, { page: false, log: this.d.log })))(reply);
+    try {
+      const parts = splitMessage(media.text);
+      await out.edit(parts[0]!).catch(() => {});
+      for (const p of parts.slice(1)) await this.d.send(p);
+      if (media.files.length)
+        await this.d.send("", media.files).catch(async (e) => {
+          this.d.log?.(`local-model pictures: ${(e as Error).message}`);
+          const sources = findCharts(reply).map((b) => (b.kind === "flow" ? mermaidBlock(b.source) : `\`\`\`chart\n${b.source}\n\`\`\``));
+          for (const p of splitMessage(`${diagramNotice("upload failed")}\n${sources.join("\n")}`)) await this.d.send(p);
+        });
+    } finally {
+      media.cleanup();
+    }
   }
 }

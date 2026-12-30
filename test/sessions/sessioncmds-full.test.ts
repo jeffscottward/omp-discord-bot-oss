@@ -61,7 +61,7 @@ for raw in sys.stdin:
             "tokensAfter": 2500,
         }}
     elif t == "btw":
-        resp = {"id": mid, "type": "response", "success": True, "data": {"answer": "Side answer"}}
+        resp = {"id": mid, "type": "response", "success": True, "data": {"record": {"answer": "Side:\\n\\x60\\x60\\x60mermaid\\nsequenceDiagram\\n  A->>B: hi\\n\\x60\\x60\\x60"}} if "diagram" in msg.get("question", "") else {"answer": "Side answer"}}
     elif t == "export_html":
         resp = {"id": mid, "type": "response", "success": True, "data": {"path": ${JSON.stringify(exportFile)}}}
     elif t == "handoff":
@@ -310,6 +310,18 @@ describe("src/sessioncmds.ts full slash, button, select, and modal coverage", ()
     expect(SessionCommands.retryRow(1).components).toHaveLength(1);
     expect(sc.stopLoop(999)).toContain("already ended");
   });
+
+  test("/btw sends a Mermaid answer as a picture (card discord-mermaid-always-image)", async () => {
+    const { sc } = setupCmds();
+    const m = makeInteraction("cmd", { commandName: "btw", strings: { question: "draw a diagram" } });
+    (m.i as unknown as { editReply: () => Promise<unknown> }).editReply = async () => ({ startThread: async () => null });
+    await sc.handle(m.i);
+    expect(m.log.followUp).toHaveLength(1);
+    const sent = m.log.followUp![0] as { content: string; files: { name: string }[] };
+    expect(sent.content).toContain("📈 Chart: Sequence diagram");
+    expect(sent.content).not.toContain("```");
+    expect(sent.files.map((f) => f.name)).toEqual(["chart.png"]);
+  }, 60_000);
 
   test("handles slash commands: session, context, resume, compact, mode, todo, tools, mcp, changelog, branch, tree, fork, btw, goal, seance, loop", async () => {
     const { sc, ctx, turns } = setupCmds();

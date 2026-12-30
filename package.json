@@ -29,11 +29,12 @@
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",
+    "@mermaid-js/tiny": "12.4.1",
+    "@xstate/graph": "^3.0.4",
     "chrono-node": "2",
     "discord.js": "^14.27.0",
-    "prism-media": "^1.3.5",
-    "xstate": "^5.33.4",
     "effect": "^4.1.5",
-    "@xstate/graph": "^3.0.4"
+    "prism-media": "^1.3.5",
+    "xstate": "^5.33.4"
   }
 }

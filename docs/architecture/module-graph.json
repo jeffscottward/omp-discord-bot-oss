@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 246,
-  "edgeCount": 739,
+  "moduleCount": 248,
+  "edgeCount": 747,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9300
+      "lines": 9299
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -50,7 +50,7 @@
     },
     {
       "path": "src/router/fastroute.ts",
-      "lines": 931
+      "lines": 932
     },
     {
       "path": "src/router/router.ts",
@@ -62,7 +62,7 @@
     },
     {
       "path": "src/jobs/sessioncmds.ts",
-      "lines": 897
+      "lines": 903
     },
     {
       "path": "src/core/redact.ts",
@@ -153,6 +153,10 @@
       "lines": 620
     },
     {
+      "path": "src/format/chartrender.ts",
+      "lines": 617
+    },
+    {
       "path": "src/machines/card-lifecycle.machine.ts",
       "lines": 603
     },
@@ -208,7 +212,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10806
+      "lines": 10805
     },
     "src/ask": {
       "modules": 27,
@@ -227,12 +231,12 @@
       "lines": 4163
     },
     "src/format": {
-      "modules": 19,
-      "lines": 5477
+      "modules": 21,
+      "lines": 5887
     },
     "src/jobs": {
       "modules": 25,
-      "lines": 8016
+      "lines": 8022
     },
     "src/machines": {
       "modules": 9,
@@ -256,11 +260,11 @@
     },
     "src/providers": {
       "modules": 15,
-      "lines": 2792
+      "lines": 2820
     },
     "src/router": {
       "modules": 11,
-      "lines": 3750
+      "lines": 3751
     },
     "src/runtime": {
       "modules": 5,
@@ -374,9 +378,9 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 149,
+      "fanOut": 148,
       "fanIn": 0,
-      "lines": 9300
+      "lines": 9299
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -399,7 +403,7 @@
     {
       "path": "src/format/outbound.ts",
       "fanOut": 13,
-      "fanIn": 3,
+      "fanIn": 4,
       "lines": 620
     },
     {
@@ -1642,6 +1646,21 @@
       ]
     },
     {
+      "path": "src/format/answermedia.ts",
+      "cluster": "src/format",
+      "lines": 78,
+      "imports": [
+        "src/format/chartrender.ts",
+        "src/format/outbound.ts",
+        "src/format/tablerender.ts"
+      ],
+      "importedBy": [
+        "src/jobs/sessioncmds.ts",
+        "src/main.ts",
+        "src/providers/localmodel.ts"
+      ]
+    },
+    {
       "path": "src/format/attach.ts",
       "cluster": "src/format",
       "lines": 94,
@@ -1670,16 +1689,19 @@
     {
       "path": "src/format/chartrender.ts",
       "cluster": "src/format",
-      "lines": 421,
+      "lines": 617,
       "imports": [
+        "src/format/mermaidrender.ts",
         "src/format/reportwidgets.ts",
         "src/format/tablerender.ts",
         "src/security/redact.ts",
         "src/security/secrets.ts"
       ],
       "importedBy": [
+        "src/format/answermedia.ts",
         "src/format/picturegate.ts",
-        "src/main.ts"
+        "src/providers/localmodel.ts",
+        "src/router/fastroute.ts"
       ]
     },
     {
@@ -1784,6 +1806,17 @@
       ]
     },
     {
+      "path": "src/format/mermaidrender.ts",
+      "cluster": "src/format",
+      "lines": 136,
+      "imports": [
+        "src/format/tablerender.ts"
+      ],
+      "importedBy": [
+        "src/format/chartrender.ts"
+      ]
+    },
+    {
       "path": "src/format/outbound.ts",
       "cluster": "src/format",
       "lines": 620,
@@ -1803,6 +1836,7 @@
         "src/security/secrets.ts"
       ],
       "importedBy": [
+        "src/format/answermedia.ts",
         "src/main.ts",
         "src/router/fastroute.ts",
         "src/voice/speakedit.ts"
@@ -1883,8 +1917,9 @@
         "src/security/secrets.ts"
       ],
       "importedBy": [
+        "src/format/answermedia.ts",
         "src/format/chartrender.ts",
-        "src/main.ts",
+        "src/format/mermaidrender.ts",
         "src/router/fastroute.ts"
       ]
     },
@@ -2233,8 +2268,9 @@
     {
       "path": "src/jobs/sessioncmds.ts",
       "cluster": "src/jobs",
-      "lines": 897,
+      "lines": 903,
       "imports": [
+        "src/format/answermedia.ts",
         "src/format/mention.ts",
         "src/jobs/ompsession.ts"
       ],
@@ -2382,7 +2418,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9300,
+      "lines": 9299,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2429,9 +2465,9 @@
         "src/core/redact.ts",
         "src/core/turbo-log.ts",
         "src/core/turns.ts",
+        "src/format/answermedia.ts",
         "src/format/attach.ts",
         "src/format/blocks.ts",
-        "src/format/chartrender.ts",
         "src/format/copypost.ts",
         "src/format/earlier.ts",
         "src/format/links.ts",
@@ -2440,7 +2476,6 @@
         "src/format/picturegate.ts",
         "src/format/replytail.ts",
         "src/format/reportimages.ts",
-        "src/format/tablerender.ts",
         "src/format/tickerlinks.ts",
         "src/http.ts",
         "src/jobs/cancel.ts",
@@ -3281,8 +3316,10 @@
     {
       "path": "src/providers/localmodel.ts",
       "cluster": "src/providers",
-      "lines": 159,
+      "lines": 182,
       "imports": [
+        "src/format/answermedia.ts",
+        "src/format/chartrender.ts",
         "src/format/split.ts"
       ],
       "importedBy": [
@@ -3318,7 +3355,7 @@
     {
       "path": "src/providers/preamble.ts",
       "cluster": "src/providers",
-      "lines": 138,
+      "lines": 143,
       "imports": [
         "src/config.ts"
       ],
@@ -3438,10 +3475,11 @@
     {
       "path": "src/router/fastroute.ts",
       "cluster": "src/router",
-      "lines": 931,
+      "lines": 932,
       "imports": [
         "src/ask/ask.ts",
         "src/board/dashlink.ts",
+        "src/format/chartrender.ts",
         "src/format/outbound.ts",
         "src/format/replytail.ts",
         "src/format/tablerender.ts",
@@ -5096,6 +5134,21 @@
       "typeOnly": false
     },
     {
+      "from": "src/format/answermedia.ts",
+      "to": "src/format/chartrender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/answermedia.ts",
+      "to": "src/format/outbound.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/answermedia.ts",
+      "to": "src/format/tablerender.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/format/attach.ts",
       "to": "src/config.ts",
       "typeOnly": false
@@ -5108,6 +5161,11 @@
     {
       "from": "src/format/blocks.ts",
       "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/chartrender.ts",
+      "to": "src/format/mermaidrender.ts",
       "typeOnly": false
     },
     {
@@ -5163,6 +5221,11 @@
     {
       "from": "src/format/linkvalidate.ts",
       "to": "src/ops/tailnet.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/mermaidrender.ts",
+      "to": "src/format/tablerender.ts",
       "typeOnly": false
     },
     {
@@ -5642,6 +5705,11 @@
     },
     {
       "from": "src/jobs/sessioncmds.ts",
+      "to": "src/format/answermedia.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/sessioncmds.ts",
       "to": "src/format/mention.ts",
       "typeOnly": false
     },
@@ -5937,17 +6005,17 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/format/answermedia.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/format/attach.ts",
       "typeOnly": false
     },
     {
       "from": "src/main.ts",
       "to": "src/format/blocks.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/format/chartrender.ts",
       "typeOnly": false
     },
     {
@@ -5988,11 +6056,6 @@
     {
       "from": "src/main.ts",
       "to": "src/format/reportimages.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/format/tablerender.ts",
       "typeOnly": false
     },
     {
@@ -7227,6 +7290,16 @@
     },
     {
       "from": "src/providers/localmodel.ts",
+      "to": "src/format/answermedia.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/localmodel.ts",
+      "to": "src/format/chartrender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/localmodel.ts",
       "to": "src/format/split.ts",
       "typeOnly": false
     },
@@ -7298,6 +7371,11 @@
     {
       "from": "src/router/fastroute.ts",
       "to": "src/board/dashlink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/format/chartrender.ts",
       "typeOnly": false
     },
     {

@@ -6,7 +6,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { findCharts } from "./chartrender.ts";
+import { drawable, findCharts } from "./chartrender.ts";
 
 export const RULES_FILE = join(import.meta.dir, "..", "..", "config", "egm-picture.json");
 /** Kill switch (G9): this file turns all three checks off. Tests point OMP_EGM_PICTURE_OFF_FILE elsewhere. */
@@ -71,7 +71,7 @@ export function isPictureFile(path: string, rules: PictureRules): boolean {
 
 /** R2: number of pictures the message will carry (image files + diagram blocks that parse). */
 export function countPictures(text: string, files: string[], rules: PictureRules): number {
-  return files.filter((f) => isPictureFile(f, rules)).length + findCharts(text).length;
+  return files.filter((f) => isPictureFile(f, rules)).length + findCharts(text).filter(drawable).length;
 }
 
 export const hasPicture = (text: string, files: string[], rules: PictureRules): boolean => countPictures(text, files, rules) > 0;

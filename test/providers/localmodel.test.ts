@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DOWN_TEXT, LocalModelChat, routeMessage, trimHistory, type Turn } from "../../src/providers/localmodel.ts";
@@ -73,6 +73,52 @@ describe("server handling", () => {
     await chat.handle("long");
     expect(sent.length).toBeGreaterThanOrEqual(3);
     expect(sent.every((s) => s.length <= 2000)).toBe(true);
+  });
+
+  test("a Mermaid reply: picture in a message, never the raw source (card discord-mermaid-always-image)", async () => {
+    const reply = "Flow:\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```";
+    const f = (async (url: string) =>
+      String(url).endsWith("/props") ? Response.json({ default_generation_settings: { n_ctx: 8192 } }) : new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n`)) as unknown as typeof fetch;
+    const shown: string[] = [];
+    const files: string[] = [];
+    const chat = new LocalModelChat({
+      stateDir: mkdtempSync(join(tmpdir(), "lm-")),
+      fetch: f,
+      editEveryMs: 0,
+      send: async (t, fs = []) => {
+        shown.push(t);
+        files.push(...fs.map((x) => (statSync(x.attachment).size > 500 ? x.name : "empty")));
+        return { edit: async (x) => void shown.push(x) };
+      },
+    });
+    await chat.handle("draw");
+    expect(files).toEqual(["chart.png"]);
+    expect(shown.join("\n")).not.toContain("->>");
+    expect(shown.join("\n")).toContain("📈 Chart: Sequence diagram");
+  }, 60_000);
+
+  test("a failed picture upload: the source with the notice line, and the turn is saved", async () => {
+    const reply = "Flow:\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```";
+    const f = (async (url: string) =>
+      String(url).endsWith("/props") ? Response.json({ default_generation_settings: { n_ctx: 8192 } }) : new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: reply } }] })}\n`)) as unknown as typeof fetch;
+    const sent: string[] = [];
+    const chat = new LocalModelChat({
+      stateDir: mkdtempSync(join(tmpdir(), "lm-")),
+      fetch: f,
+      editEveryMs: 0,
+      media: async () => ({ text: "📈 Chart: Sequence diagram", files: [{ attachment: "/x.png", name: "x.png" }], cleanup: () => {} }),
+      send: async (t, fs = []) => {
+        if (fs.length) throw new Error("too large");
+        sent.push(t);
+        return { edit: async () => {} };
+      },
+    });
+    await chat.handle("draw");
+    expect(sent.at(-1)).toBe("⚠️ Diagram picture failed (upload failed); source:\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```");
+    expect(chat.load().length).toBe(2);
+    chat.save = () => { throw new Error("disk full"); };
+    await chat.handle("again");
+    expect(sent.at(-1)).toContain("source:\n```mermaid");
   });
 
   test("stalled stream is aborted and the channel is free again", async () => {

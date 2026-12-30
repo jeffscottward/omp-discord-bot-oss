@@ -373,7 +373,7 @@ export async function renderPng(t: Table, pngPath: string): Promise<string[] | v
   }
 }
 
-async function shoot(tmp: string, src: string, prof: string, size: { w: number; h: number }, pngPath: string, scale = 3): Promise<void> {
+export async function shoot(tmp: string, src: string, prof: string, size: { w: number; h: number }, pngPath: string, scale = 3): Promise<void> {
   const w = Math.min(Math.max(size.w, 200), 2400);
   const h = Math.min(Math.max(size.h, 40), 12_000);
   const s = await chrome([prof, `--force-device-scale-factor=${scale}`, `--window-size=${w},${h}`, `--screenshot=${pngPath}`, `file://${src}`], tmp);

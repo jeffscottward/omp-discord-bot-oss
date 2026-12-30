@@ -76,6 +76,10 @@ export const TRUSTED_RULES = [
 export const AUTH_DROPS_RULE =
   "- Every API key input, secret-drop form, OAuth login link, and authentication prompt goes in `<#1450000001090519040>` (`🔐-auth-drops`), never in Chief or a job channel; post a one-line link to it from the job channel if needed. From a job pane, put your `pane` and `card` in the /post body there (secret-drop.ts sends the pane itself, returns immediately, and defaults to 60 min TTL; add `--card <id>` and never pass `--wait` inside a Discord turn), so the owner's replies in that channel (text, screenshots) come back to you. Whenever posting a device, verification, or pairing code (e.g. `CZVN-CNSK`), always put the code alone in a bare tap-to-copy fenced code block (``` on its own lines with only the code inside) or a standalone `/post` with `\"copy\": true` — never bold or plain text — and keep verification URLs clickable outside backticks.";
 
+// Owner 2026-12-30 (card discord-mermaid-always-image): "I would rather the image be rendered".
+export const MERMAID_RULE =
+  "- Mermaid in Discord is only a source for pictures: the bot draws every ```mermaid block (final answer, /post, job channel) and sends the picture instead of the text. Use it only for a picture the owner must see, never to show syntax, and never write \"see the Mermaid code\". Forms that draw: flowchart, stateDiagram-v2, sequenceDiagram, classDiagram, erDiagram, gantt, timeline, pie, gitGraph, quadrantChart, xychart-beta. Not mindmap or architecture-beta: use a flowchart. Start the block with the type line, put ```mermaid alone on its line, close the fence. When the post shows \"⚠️ Diagram picture failed\", correct the source and post it again.";
+
 export const REPORT_PAGE_RULE =
   "- New report pages: build them with `report-page <in.md> <topic>` (links the shared dark /reports/assets/report.css; rule: ~/Github/tools/omp-discord-bot/docs/report-writing.md). Answer first; method in a <details> block; link card IDs to the dashboard instead of monospace; no ALL-CAPS labels and no box around every list item.";
 
@@ -112,6 +116,7 @@ export function buildPrompt(p: PromptInput, trustedMode = trusted()): string {
     inVoice ? VOICE_ON_RULE : VOICE_OFF_RULE,
     ...(inVoice ? [] : [ASK_BLOCK_RULE]),
     REPORT_PAGE_RULE,
+    MERMAID_RULE,
     AUTH_DROPS_RULE,
     ...(p.source.kind === "owner" ? ['- Destroying cards (owner 2026-12-05, card fm-card-destroy): when the owner says by voice or chat that they no longer want to do a card or task (e.g., "destroy that card", "scrap it", "I don\'t want to do X anymore"), find the matching card with `mc find` and immediately run `mc destroy <id> --yes --reason "Owner voice/chat request"` without asking for a second confirmation (ask a short clarifying question only if multiple active cards match ambiguously), then confirm concisely what was destroyed (e.g., "Destroyed card <title>.").'] : []),
     "- Never include account numbers, SSNs, or ID-document numbers in your answer (an outbound filter redacts them anyway).",

@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { extractAsk } from "../ask/ask.ts";
 import { stripTokens } from "../board/dashlink.ts";
+import { findCharts, hideDiagrams } from "../format/chartrender.ts";
 import { prepareOutbound } from "../format/outbound.ts";
 import { redact } from "../security/redact.ts";
 import { attachTail, buildTail } from "../format/replytail.ts";
@@ -760,7 +761,7 @@ export class StreamEditor<M> {
 
 /** What Discord shows while the text streams: redacted (same as every answer), first 2000-char part. */
 export function lightRender(text: string): string {
-  return prepareOutbound(stripTokens(text)).messages[0]?.content ?? "";
+  return prepareOutbound(stripTokens(hideDiagrams(text))).messages[0]?.content ?? "";
 }
 
 /** Card trading-alerts-high-thinking: makes quick-chat replies unmistakably distinct from the main session. */
@@ -785,7 +786,7 @@ export function isLightMessageText(text: string): boolean {
  */
 export function lightFinal(text: string, model: string): string | null {
   const ask = extractAsk(text);
-  if (ask.questions || ask.error || findTables(text).length || /```(chart|mermaid|flow)\b/.test(text)) return null;
+  if (ask.questions || ask.error || findTables(text).length || /```(chart|mermaid|flow)\b/.test(text) || findCharts(text).length) return null;
   const out = prepareOutbound(stripTokens(text));
   const m = out.messages[0];
   if (out.messages.length !== 1 || !m || m.file || m.paste) return null;

@@ -132,15 +132,14 @@ import { defaultModel, hasSession, isolatedTag, modelArgs, sessionDir, onApprova
 import { HEARTBEAT_MS, lastActivity } from "./jobs/heartbeat.ts";
 import { knownSecretValues, refreshSecretValues } from "./security/secrets.ts";
 import { emptyAnswerFallback, emptyAnswerPlan, type OutMsg, prepareCopy, prepareOutbound } from "./format/outbound.ts";
-import { ACCOUNT_RE, findTables, MAX_TABLES, renderTables, splitImages, TABLES_DEADLINE_MS, tableLineCount } from "./format/tablerender.ts";
 import { replayAllowed, takeReplays } from "./jobs/replay.ts";
-import { chartLineCount, MAX_CHARTS, orderImages, renderCharts } from "./format/chartrender.ts";
+import { chartLineCount, hoistAsk, renderAnswerMedia, sendCopyDiagrams, splitImages, tableLineCount, withDiagrams } from "./format/answermedia.ts";
 import { ctxOfFile, ctxSuffix, newestSession, windowOf } from "./jobs/ctxmeter.ts";
 import { BaselineWatch, baselineLine } from "./jobs/compactbase.ts";
 import { attachTail, buildTail, isTradingChannel, lastThinking, modelWithThinking } from "./format/replytail.ts";
 import { linkTickers } from "./format/tickerlinks.ts";
 import { alertListenRoute, alertReplyContext, quoteReplyBlock, messageProvenance, route, speakerId, threadName, turnSource, timeLimitContinue, unrestrictedRoute, watchdogContinue } from "./security/policy.ts";
-import { ASK_BLOCK_RULE, buildPrompt, setOwnerInVoiceProbe, type PromptInput } from "./providers/preamble.ts";
+import { ASK_BLOCK_RULE, MERMAID_RULE, buildPrompt, setOwnerInVoiceProbe, type PromptInput } from "./providers/preamble.ts";
 import { isAfter, PaneJobQueue, QUEUED_NOTE, STEERING_NOTE } from "./jobs/jobqueue.ts";
 import { BOUNCE_COOLDOWN_MS, BOUNCE_DELIVERED, BOUNCE_NOTE, bounceNotice, withOwnerMenu, PICTURE_DELIVERED, pictureBounceRoute, pictureNote, pictureNotice } from "./ask/askgate.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, Mirror, oneLine, rejectLongChannelCreate, runServerSweep, sh, sideSessionKey, type MirrorEntry, type WaitHandler } from "./mirror/mirror.ts";
@@ -1127,6 +1126,8 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   // Owner 2026-10-23: a broken ask block is never posted silently as raw JSON: the answer says why no menu came.
   if (ask.error) log(`ask block ignored: ${ask.error}`);
   text = ask.error ? `${ask.text}\n\n⚠️ The menu above could not be shown (${ask.error}). Reply in text.` : ask.text;
+  // Card discord-mermaid-always-image: a menu has no pictures, so a diagram inside a question goes above it.
+  text = hoistAsk(ask, text);
   // Owner 2026-10-18: the dashboard link opens the card the reply names, else the cards changed in this run.
   // Owner 2026-10-22: alert channels (/post) carry no dashboard link.
   // Owner 2026-12-08 (card job-start-channel-link-done-emoji): include clickable job channel link when the card has a live job channel.
@@ -1167,15 +1168,9 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   att.files.push(...extraFiles.slice(0, Math.max(0, 10 - att.files.length)));
   // Owner 2026-10-21: tables become a PNG plus a web page (src/tablerender.ts); failures keep the text.
   // Owner 2026-10-21 (menu pick): trading channels get the same PNG + page as other channels; only text with account numbers stays image-only.
-  // Owner 2026-11-03 (card discord-charts): ```chart / ```mermaid / ```flow blocks become PNGs; failures keep the text.
+  // Owner 2026-11-03 (card discord-charts): ```chart / ```mermaid / ```flow blocks become PNGs (src/format/answermedia.ts).
   const joined = [att.text, ...att.notes].filter(Boolean).join("\n\n");
-  const t0 = Date.now();
-  // Discord allows 10 files per message: leave room for tables, attachments and audio.
-  const roomForCharts = Math.max(0, Math.min(MAX_CHARTS, 10 - att.files.length - (audio ? 1 : 0) - Math.min(findTables(joined).length, MAX_TABLES)));
-  const charts = await renderCharts(joined, { log, max: roomForCharts });
-  // Account check on the original text: chart blocks are gone from charts.text. One shared deadline.
-  const tbl0 = await renderTables(charts.text, { log, accountData: ACCOUNT_RE.test(joined), deadlineMs: Math.max(1, TABLES_DEADLINE_MS - (Date.now() - t0)) });
-  const tbl = { ...tbl0, files: orderImages(tbl0.text, tbl0.files, charts.files), tmpDirs: [...(tbl0.tmpDirs ?? []), ...charts.tmpDirs] };
+  const tbl = await renderAnswerMedia(joined, { attached: att.files.length, audio: !!audio, log });
   // Owner 2026-10-21: model + dashboard link form one bullet list after one blank line.
   const tailBlock = buildTail(model, dashLine || undefined);
   let followup: string | undefined;
@@ -5983,10 +5978,10 @@ client.once(Events.ClientReady, (c) => {
 const localModel = new LocalModelChat({
   stateDir: STATE_DIR,
   log,
-  send: async (text) => {
+  send: async (text, files = []) => {
     const ch = await client.channels.fetch(LOCAL_MODEL_CHANNEL_ID);
     if (!ch?.isSendable()) throw new Error("🧠-local-model channel is not sendable");
-    const m = await ch.send({ content: text, allowedMentions: { parse: [] } });
+    const m = await ch.send({ content: text, files, allowedMentions: { parse: [] } });
     return { edit: async (t: string) => void (await m.edit({ content: t, allowedMentions: { parse: [] } })) };
   },
 });
@@ -6015,6 +6010,7 @@ function harnessDeps(channelId: string, workDir: string, modelLabel?: string) {
     extraSystem: [
       "Discord bridge rules (you answer in the owner's private Discord channel):",
       ASK_BLOCK_RULE,
+      MERMAID_RULE,
       `- To upload a file with your answer, write it under ${workDir} and put a line \`📎 attach: <absolute path>\` in the answer (max 10 MB each, up to 10 files).`,
       "- Keep answers concise and mobile-friendly Markdown. The owner can tap Stop at any time; messages sent during your turn run after it.",
     ].join("\n"),
@@ -8856,6 +8852,8 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       if (Object.keys(out.hits).length) log(`redacted outbound (copy): ${JSON.stringify(out.hits)}`);
       // SuppressEmbeds: no link preview card under the copy text.
       const m = own(await ch.send({ content: out.content, flags: MessageFlags.SuppressEmbeds, ...NO_PINGS }));
+      // Card discord-mermaid-always-image: the copy text stays exact; its diagrams follow as pictures.
+      await sendCopyDiagrams(out.content, async (content, files) => own(await ch.send({ content, files, ...QUIET })), log);
       return postResult({ messages: [m], asks: [] });
     }
     // Owner 2026-10-22: alert channels get no dashboard tail; trading channels link tickers to Vertex.
@@ -8991,8 +8989,9 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     if (!parent || parent.type !== ChannelType.GuildText) return { error: "Chief channel not available" };
     const t = await stackRouter.thread(parent, s);
     const components = o.pane ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(paneStopId({ machine: o.machine, paneId: o.pane })).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger))] : [];
-    const content = prepareOutbound(o.text).messages[0]?.content.slice(0, 2000) ?? "";
-    const m = own(await t.send({ content, components, ...QUIET }));
+    const media = await withDiagrams(o.text, { log });
+    const content = prepareOutbound(media.text).messages[0]?.content.slice(0, 2000) ?? "";
+    const m = own(await t.send({ content, components, files: media.files, ...QUIET }).finally(media.cleanup));
     // The alert is not silent: the owner must learn that this job has no channel of its own.
     const alert = `⚠️ ${o.alert || `A terminal job${o.pane ? ` (pane \`${o.pane}\`)` : ""} has no Discord channel.`} Posted in the ${s.emoji} ${s.name} stack: ${m.url}`;
     // The thread post already happened: an alert failure must not make mc-spawn retry (and post the job again).

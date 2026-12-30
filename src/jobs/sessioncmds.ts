@@ -7,6 +7,7 @@
  * that channel; runOmp also waits for the session lock, so a turn never overlaps a session command.
  * Replies are ephemeral (only the owner sees them), except /todo and /btw.
  */
+import { withDiagrams } from "../format/answermedia.ts";
 import { channelMention } from "../format/mention.ts";
 import {
   ActionRowBuilder,
@@ -649,9 +650,14 @@ export class SessionCommands {
     const answer = typeof rec.answer === "string" ? rec.answer : typeof rec.response === "string" ? rec.response : typeof rec.text === "string" ? rec.text : JSON.stringify(rec).slice(0, 1500);
     const head = await i.editReply({ content: `💬 **btw:** ${question.slice(0, 300)}` });
     const thread = await head.startThread({ name: `💬 ${question}`.slice(0, 100) }).catch(() => null);
-    const out = clip(answer, 1900);
-    if (thread) await thread.send({ content: out, allowedMentions: { parse: [] } });
-    else await i.followUp({ content: out, allowedMentions: { parse: [] } });
+    const media = await withDiagrams(answer);
+    const out = { content: clip(media.text, 1900), files: media.files, allowedMentions: { parse: [] } };
+    try {
+      if (thread) await thread.send(out);
+      else await i.followUp(out);
+    } finally {
+      media.cleanup();
+    }
   }
 
   private async goal(i: ChatInputCommandInteraction, c: SessionCtx, goal: string | null): Promise<void> {
