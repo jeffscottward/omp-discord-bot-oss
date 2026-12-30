@@ -196,8 +196,9 @@ def _leave_boat_no_claude_login(args: argparse.Namespace, why: str, err: Excepti
     this pane is no live job any more and tells autogrind that this start is no try."""
     now = int(time.time() * 1000)
     # A login without access to this one model still runs other Claude models: _leave_boat_at_start told the owner.
-    if isinstance(err, mc_boat.ClaudeModelRefusedError):  # the other login is used up, busy or broken: no more tries now
-        if mc_boat.mark_claude_model_refused("*", args.model, now):
+    # The other login is used up, busy or broken: no more tries now. (Every login refused the model: that is on record.)
+    if isinstance(err, mc_boat.ClaudeModelRefusedError) and not mc_boat.boat_claude_model_down(args.model, now):
+        if mc_boat.mark_claude_model_refused(mc_boat.NO_LOGIN_NOW, args.model, now):
             _alert(f"No Claude sign-in of Boat can run `{args.model}` now, so jobs with this model run on omarchy-rig or the Mac "
                    f"and Boat-only jobs wait. Cause: {mc_boat.redact(why)[:300]}")
     if not mc_boat.boat_claude_model_down(args.model, now) and mc_boat.mark_boat_login_failed(why, now):
@@ -206,7 +207,8 @@ def _leave_boat_no_claude_login(args: argparse.Namespace, why: str, err: Excepti
     print(f"[mc-boat-worker] no Claude login on Boat ({mc_boat.redact(why)[:200]}); starting the job again elsewhere",
           file=sys.stderr, flush=True)
     _record(args.ledger, {"tsMs": now, "event": mc_boat.LOGIN_MOVED, "card": args.card or None, "pane": args.pane or None})
-    return _start_again(args, "Boat fallback: no Claude login on Boat")
+    # No "login" here: mc_mac reads that word as a need for the rig, and the Mac uses the rig's logins (card boat-404-recurs).
+    return _start_again(args, "Boat fallback: no Claude access on Boat for this job")
 
 
 def _leave_boat_no_paid_time(args: argparse.Namespace, billing: dict | None, why: str, *, sandbox_id: str = "",

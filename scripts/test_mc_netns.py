@@ -60,12 +60,19 @@ class NetnsUnit(unittest.TestCase):
         argv = mc_netns.pasta_argv(123, bot_sandbox_port=47822)
         tcp = argv[argv.index("-T") + 1].split(",")
         self.assertIn("47821:47822", tcp)
-        for blocked in ("3461", "8375", "9229", "9230", "8791", "8793", "5432", "47821"):
+        for blocked in ("3461", "8375", "9224", "9229", "9230", "8791", "8793", "5432", "47821"):
             self.assertNotIn(blocked, tcp)
         self.assertEqual(argv[argv.index("-t") + 1], "none")
         self.assertEqual(argv[argv.index("-u") + 1], "none")
         self.assertIn("--no-map-gw", argv)
         self.assertIn("/proc/123/ns/net", argv)
+
+    def test_relay_port_maps_to_the_forwarder_only(self) -> None:
+        # Card sandbox-relay-port-stale: the relay port in the sandbox leads to the launcher's checked forwarder.
+        plain = mc_netns.tcp_spec(47822).split(",")
+        self.assertEqual(mc_netns.tcp_spec(47822, relay=(35637, 40001)).split(","), [*plain, "35637:40001"])
+        argv = mc_netns.pasta_argv(123, relay=(35637, 40001))
+        self.assertIn("35637:40001", argv[argv.index("-T") + 1].split(","))
 
     def test_pasta_argv_profile_scoped_8791(self) -> None:
         # Card bwrap-firstmate-front-deploy-host-op: 8791 (mc-front.service) is allowed only in service-deploy.

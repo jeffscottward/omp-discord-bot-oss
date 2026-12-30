@@ -326,7 +326,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
       { id: "pause-1", t: "Paused item", s: "partial", stack: "meta-dev", n: "⏹️ Paused: maintenance" },
       { id: "blk-1", t: "Blocked item", s: "blocked", stack: "meta-dev" },
       { id: "back-1", t: "Backlog item", s: "backlog", stack: "meta-dev" },
-      { id: "need-1", t: "Approve stack config", s: "waiting", stack: "meta-dev", action: "Tap approve", q: "https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001539309568", cts: NOW - 600_000 },
+      { id: "need-1", t: "Approve stack config", s: "waiting", stack: "meta-dev", action: "Tap approve", q: "https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001535115264", cts: NOW - 600_000 },
       { id: "down-other", t: "Downstream in another stack", s: "blocked", stack: "vertex", blockedBy: ["need-1"] },
       { id: "other-stack-run", t: "Other stack running", s: "running", stack: "vertex", job: "wB:p9" },
     ];
@@ -334,8 +334,8 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
       guild: "1450000000033554432",
       job: (j) =>
         j === "wB:p1"
-          ? { channelId: "1450000001530920960", tab: "stack-board", host: "rig", mark: GOOGLE, think: "🚀", fast: true, bees: 2 }
-          : { channelId: "1450000001535115264", tab: "other", host: "boat" },
+          ? { channelId: "1450000001526726656", tab: "stack-board", host: "rig", mark: GOOGLE, think: "🚀", fast: true, bees: 2 }
+          : { channelId: "1450000001530920960", tab: "other", host: "boat" },
     };
 
     const sub = renderStackSubQueue({
@@ -355,7 +355,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
     expect(line0).toStartWith(`${GEAR}🖥️${GOOGLE}🚀⚡🐝2 `);
     expect(line0).toContain("https://dash.example/chief/?item=run-1");
     expect(line0).toContain(" · 3m");
-    expect(line0).toContain(" · [Chat](<https://discord.com/channels/1450000000033554432/1450000001530920960>)");
+    expect(line0).toContain(" · [Chat](<https://discord.com/channels/1450000000033554432/1450000001526726656>)");
     // No duplicate job-channel URL bullet when top line already has [Chat]
     expect(line0).not.toContain("💬 [job channel]");
     expect(line0).toContain("\u2003\u2003↳ 🤖 `gemini-4-neon` · 🛠️ `edit` (running) · 9 steps");
@@ -388,7 +388,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
           s: "blocked",
           stack: "meta-dev",
           action: "Confirm step",
-          q: "https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001543503872",
+          q: "https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001539309568",
           cts: NOW - 90_000,
         },
       ],

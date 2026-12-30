@@ -191,7 +191,7 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
       "Other: Trigger the auth form flow because I’m on my phone right now and I will paste in, you know, whatever it gives back to me for you to authenticate",
     ],
     channelId: "1450000001090519040",
-    messageId: "1450000001522532352",
+    messageId: "1450000001518338048",
     answeredAt: 1_000_000,
     card: "gr-first-american-title-application",
   };
@@ -243,7 +243,7 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
       descriptions: oauthDone.descriptions,
       card: "gr-first-american-title-application",
     };
-    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001522532352");
+    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001518338048");
   });
 
   test("cross-email isolation blocks matching different accounts in question or options", () => {

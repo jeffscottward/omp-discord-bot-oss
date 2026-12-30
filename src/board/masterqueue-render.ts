@@ -504,7 +504,7 @@ export type MasterRenderResult = {
 };
 
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001291845632): every list section on the
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001287651328): every list section on the
  * Master queue has its own independent Show all / Hide toggle directly underneath that section.
  */
 export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", _top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {

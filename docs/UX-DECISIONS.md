@@ -237,7 +237,7 @@ decision, and record the new date.
   rename cannot break it); GitLab, other machines and note links keep host, port and path on the new suffix. A
   report missing under reports/web stays as it is and is listed. No cts change, so the Done order stays. A
   host-free -status.md link makes mc-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
-- Open item = kept (owner 2026-12-26, msg 1450000001686110208, card idle-ask-skip-open-items): an idle channel that a
+- Open item = kept (owner 2026-12-26, msg 1450000001681915904, card idle-ask-skip-open-items): an idle channel that a
   not-done tracker card matches (channel or thread id, name, pane, tab, card id in its messages) is never offered for
   archive, closed or deleted. The sweep lists it as `kept: open item`. The bot takes such channels out of any
   idle-archive menu before it posts it, and tells the owner which channels stay when he answers an older one.

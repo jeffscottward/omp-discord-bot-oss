@@ -472,6 +472,20 @@ def spawn_times(path=None):
     return out
 
 
+def moved_panes():
+    """R3: {(card, pane)} of the jobs that left Boat or the Mac; mc-spawn starts them again in a new pane. set() when
+    the ledgers cannot be read: R3 then counts such a pane as before."""
+    scripts = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "scripts")
+    try:
+        if scripts not in sys.path:
+            sys.path.append(scripts)
+        import mc_boat
+        return mc_boat.all_moved_panes()
+    except Exception as e:
+        print(f"moved panes not read ({type(e).__name__}: {e})", file=sys.stderr)
+        return set()
+
+
 def report_path(l):
     m = re.match(r"^/reports/(.+\.md)$", str(l or ""))
     return os.path.join(WEB, m.group(1)) if m else None
@@ -632,7 +646,7 @@ def r20(it, acts, now=None, started_s=0.0):
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
     if again or mc_gates.approved_note_changed(it) or any(mc_gates.note_changed(q, iid, note) for q in mc_gates.gate_questions(it, answered=True).values()):
         head += " The card note changed after the earlier answer, so this is a new question."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001241513984): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001237319680): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     block = mc_gates.card_approval_block(it, HERE)
@@ -838,7 +852,9 @@ def job_state(it, ctx):
     now = ctx.get("now", time.time())
     shell_crashed_p = [j for j in panes if j.get("crashedToShell")]
     crashed_p = [j for j in panes if j.get("turn") == "crashed" or j.get("status") == "crashed" or j.get("crashedToShell")]
-    live_p = [j for j in panes if j.get("status") == "working" and j not in crashed_p]
+    # Card boat-404-recurs: the worker in a moved pane still ends while the job already waits in the mc-spawn queue.
+    moved = ctx.get("moved") or ()
+    live_p = [j for j in panes if j.get("status") == "working" and j not in crashed_p and (it.get("id"), j["id"]) not in moved]
     live_u = [s["unit"] for s in units if s.get("state") == "running"]
     live = [j.get("tabLabel") or j["id"] for j in live_p] + live_u
     def epoch(v):
@@ -1655,7 +1671,8 @@ def main(dry):
            "item_jobs": run.get("itemJobs") or {}, "services": run.get("services") or [], "file": real_file, "holds": holds(),
            "l_count": __import__("collections").Counter(i.get("l") for i in items if i.get("l")), "answer": make_answer(), "unit": real_unit,
            "receipt": real_receipt, "decisions": real_decisions, "boot_id": boot_id(), "boot_age": boot_age(), "items": items,
-           "spawnq": spawn_queue(), "ci_ledger": mc_gates.ci_ledger(CI_LEDGER), "spawned": spawn_times()}
+           "spawnq": spawn_queue(), "ci_ledger": mc_gates.ci_ledger(CI_LEDGER), "spawned": spawn_times(),
+           "moved": moved_panes()}
     ctx["run_ms"] = snapshot_ms(run)
     ctx["orphan_map"] = mc_retarget.active_orphan_map(items, receipt_fn=real_receipt)
     ctx["boat_mr_pending"] = mc_retarget.boat_mr_pending_blockers(

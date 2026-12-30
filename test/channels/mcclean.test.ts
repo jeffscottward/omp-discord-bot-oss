@@ -413,8 +413,8 @@ describe("Routed rows for owner prompts kept in Chief (card mq-routed-list-gaps)
     expect(h.c.lastRoutedLine(undefined, undefined, mcLink)).toContain("📋 [");
   });
   test("a finished local row drops (every linking card done); no linking card keeps it (same rule as routed rows)", () => {
-    const es = [local({ id: "1450000001245708288", at: 2, title: "done work" }), local({ id: "1450000001249902592", at: 1, title: "open work" })];
-    const cards = [{ id: "k", s: "done", src: "https://discord.com/channels/g/mc/1450000001245708288" }];
+    const es = [local({ id: "1450000001241513984", at: 2, title: "done work" }), local({ id: "1450000001245708288", at: 1, title: "open work" })];
+    const cards = [{ id: "k", s: "done", src: "https://discord.com/channels/g/mc/1450000001241513984" }];
     const line = lastRoutedLine(es, 5, undefined, (e) => routedFinished(e, cards), mcLink);
     expect(line).not.toContain("done work");
     expect(line).toContain("open work");

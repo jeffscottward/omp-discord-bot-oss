@@ -150,6 +150,41 @@ class TestMcJobwatch(unittest.TestCase):
             res4 = jw.run_once(now_ms=now + 300_000, run_fn=fake_run, http_fn=fake_http, **p)
             self.assertEqual([a for a in res4["actions"] if a["rule"].startswith("W1")], [])
 
+    def test_w1_leaves_the_pane_of_a_job_that_moved_off_boat(self):
+        """Card boat-404-recurs: the worker already started the job again elsewhere (or queued it). A restart in the old
+        pane made the queue drop the job, and the cap then filed a failed receipt."""
+        for event, moved in (("start-moved", "c-moved"), ("login-moved", "c-moved"), ("billing-moved", "c-moved"), ("start-moved", None)):
+            with self.subTest(event, card=moved), tempfile.TemporaryDirectory() as td:
+                p, now = self._mk_env(td), 1_800_000_120_000
+                argv = ["/old/mc-boat-worker", "--env", "omp-public", "--name", "n", "--task", "t.md"]
+                with open(p["spawned_path"], "w", encoding="utf-8") as f:
+                    for card, pane in ((moved, "wB:p1"), ("c-stuck", "wB:p2")):
+                        f.write(json.dumps({"tsMs": now - 100_000, "pane": pane, "tab": pane, "card": card, "label": "x", "mode": "boat", "boat_worker": argv}) + "\n")
+                with open(p["items_path"], "w", encoding="utf-8") as f:
+                    json.dump([{"id": "c-moved", "s": "planned", "job": "wB:p1"}, {"id": "c-stuck", "s": "planned"}], f)
+                with open(os.path.join(td, "boat-sandboxes.jsonl"), "wb") as f:  # a bad byte must not stop the whole run
+                    f.write(b"\xff\n" + json.dumps({"tsMs": now - 60_000, "event": event, "card": moved, "pane": "wB:p1"}).encode() + b"\n")
+                with open(p["state_path"], "w", encoding="utf-8") as f:  # the moved pane is at the cap: no failed receipt
+                    json.dump({"boatRelaunch": {"wB:p1": {"count": 2, "at": now - 200_000, "failed": False}}}, f)
+                cmds: list[list[str]] = []
+
+                def fake_run(cmd, timeout=20.0):
+                    cmds.append(cmd)
+                    out = ""
+                    if cmd[:3] == ["herdr", "pane", "list"]:
+                        out = json.dumps({"result": {"panes": [{"pane_id": "wB:p1"}, {"pane_id": "wB:p2"}]}})
+                    elif cmd[:2] == ["boat", "list"]:
+                        out = '{"sandboxes":[]}'
+                    elif cmd[:3] == ["herdr", "pane", "process-info"]:
+                        out = json.dumps({"result": {"process_info": {"foreground_processes": [{"name": "bash"}]}}})
+                    elif cmd[:3] == ["herdr", "pane", "wait-output"]:
+                        out = '{"result":{"matched":true}}'
+                    return subprocess.CompletedProcess(cmd, 0, out, "")
+
+                res = jw.run_once(now_ms=now, run_fn=fake_run, http_fn=lambda *a, **k: (200, {"ok": True}), **p)
+                self.assertEqual([(a["rule"], a["card"]) for a in res["actions"] if a["rule"].startswith("W1")], [("W1-relaunch", "c-stuck")])
+                self.assertFalse([c for c in cmds if c[0] == "mc" and "c-moved" in c])
+
     def test_w2_ensures_channel_posts_task_and_links_stack_thread_once(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._mk_env(td)

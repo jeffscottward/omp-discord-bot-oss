@@ -508,13 +508,16 @@ def run_once(
     # ---------- W1: Stuck Boat wrapper panes (plain bash, no mc-boat-worker, no receipt) ----------
     boat_off_path = os.path.join(os.path.dirname(spawned_path), "boat.off")
     boat_paused = os.path.exists(boat_off_path)
+    # Card boat-404-recurs: the worker of these panes started its job again elsewhere or in the mc-spawn queue. A restart
+    # here set the card to running, so the queue dropped the job, and the cap below filed a failed receipt.
+    moved = mc_boat.moved_panes(os.path.join(os.path.dirname(spawned_path), "boat-sandboxes.jsonl"))
     for row in spawned:
         if row.get("mode") != "boat":
             continue
         if boat_paused:
             continue
         pane = row["pane"]
-        if pane not in live_panes or pane in active_boat_panes:
+        if pane not in live_panes or pane in active_boat_panes or (row.get("card") or "", pane) in moved:
             continue
         pinfo = live_panes[pane]
         if pinfo.get("focused"):

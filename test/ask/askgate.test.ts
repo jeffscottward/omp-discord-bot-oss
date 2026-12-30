@@ -435,7 +435,7 @@ describe("a standing rule is not an ask", () => {
   });
   // The full reply behind the report (2026-12-23). A shortened copy hid that "waits", "not live yet" and "Next: wait" kept the menu.
   const FULL = [
-    "✅ **The data erase job is started. You do not need to do anything now:** <#1450000001660944384>.",
+    "✅ **The data erase job is started. You do not need to do anything now:** <#1450000001656750080>.",
     "",
     "- 📁 **Folder:** `~/Github/example-org/os`. Your pick, `example-org-os`, is an old copy.",
     "- 🧹 **It builds:** the steps to erase one person from every place we store personal data. The do-not-contact record stays.",

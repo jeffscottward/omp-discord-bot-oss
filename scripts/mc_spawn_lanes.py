@@ -801,8 +801,7 @@ def _moved_panes():
     boat-out-of-hours-rig-fallback): their worker starts the replacement itself, so the
     old pane must not refuse it."""
     import mc_boat
-    import mc_mac
-    return mc_mac.ledger_panes() | mc_boat.moved_panes()
+    return mc_boat.all_moved_panes()
 
 def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     """The live job of a card (pane/tab id or 'starting: <label>'), or None. Card agent-coordination-protocol: one

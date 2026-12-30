@@ -7735,11 +7735,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 96,
-    "totalLines": 82763,
-    "edgeCount": 273,
-    "topLevelEdgeCount": 203,
-    "lazyEdgeCount": 70,
+    "moduleCount": 97,
+    "totalLines": 83121,
+    "edgeCount": 275,
+    "topLevelEdgeCount": 204,
+    "lazyEdgeCount": 71,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7769,7 +7769,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 5974
+        "lines": 6003
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7785,7 +7785,7 @@
       },
       {
         "path": "scripts/mc-boat-worker",
-        "lines": 2394
+        "lines": 2396
       },
       {
         "path": "scripts/mc_missing_repo.py",
@@ -7793,7 +7793,7 @@
       },
       {
         "path": "scripts/mc_push_broker.py",
-        "lines": 2187
+        "lines": 2196
       },
       {
         "path": "kit/bin/mc-stallheal",
@@ -7801,7 +7801,7 @@
       },
       {
         "path": "kit/bin/mc-autoclear",
-        "lines": 2082
+        "lines": 2099
       },
       {
         "path": "scripts/mc-unblock",
@@ -7869,7 +7869,7 @@
       },
       {
         "path": "scripts/mc_spawn_lanes.py",
-        "lines": 1080
+        "lines": 1079
       },
       {
         "path": "scripts/mc-mac-worker",
@@ -7901,7 +7901,7 @@
       },
       {
         "path": "kit/bin/mc-jobwatch",
-        "lines": 826
+        "lines": 829
       },
       {
         "path": "kit/bin/mc_panes.py",

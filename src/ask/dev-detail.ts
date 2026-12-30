@@ -1,6 +1,6 @@
 /**
  * Card ask-no-developer-detail (owner 2026-12-29,
- * https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001753219072): the owner answers questions about
+ * https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001749024768): the owner answers questions about
  * business workflows and end results, not about developer details. This file finds the one kind of question that the hard-gate
  * words (decider.ts GATE_WORDS: "delete") keep with him by mistake: the cleanup of test leftovers (files, containers,
  * processes of a test) and test runs. Everything else stays an owner menu.

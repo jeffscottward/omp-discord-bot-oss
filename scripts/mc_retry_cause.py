@@ -1,6 +1,6 @@
 """Retry cap -> blocker card, never a park (card autogrind-never-park).
 
-Owner rule 2026-12-26 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001715470336): "never
+Owner rule 2026-12-26 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001711276032): "never
 park anything in the backlog unless I say so. Just add it to the blocked list so that it eventually gets picked up."
 
 hold():   a card that failed at its retry cap (mc-autogrind maxTries, mc-audit F7) becomes `blocked` on a cause card

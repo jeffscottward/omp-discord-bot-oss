@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Routine host steps that agents decide without an owner menu (card autodecide-routine-sandbox-release).
 
-Owner decision 2026-12-23 (https://discord.com/channels/1450000000033554432/1450000000322961408/1450000001665138688,
+Owner decision 2026-12-23 (https://discord.com/channels/1450000000033554432/1450000000322961408/1450000001660944384,
 "Agents decide routine ones"): "Non-trading service installs and file cleanup are approved automatically and reported.
 Money, orders, keys and deleting data still come to you."
 

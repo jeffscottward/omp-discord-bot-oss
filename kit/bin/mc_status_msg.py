@@ -1,6 +1,6 @@
 """Shared bullet-list formatter for watcher and bot status notifications (card bot-status-msg-bullet-links).
 
-Owner decision 2026-12-01 (Chief message 1450000001275068416): status messages must format
+Owner decision 2026-12-01 (Chief message 1450000001270874112): status messages must format
 as a clean bullet list of clickable links (Discord job channel, concise ⚓ [Card ↗](<url>) link,
 optional PR/MR link, and concise reason) with zero duplicate raw card slugs or `⚓ item:` tokens.
 """

@@ -23,8 +23,15 @@ def run_selftest(mod, script_path=None):
     pass  # global bound via mod
     mod.ASKS_FILE = "/nonexistent/mc-autogrind-selftest-asks.json"  # the live asks.json must not change self-test results
     mod.STACK_REPOS_FILE = "/nonexistent/stack-default-repos.json"  # tested in test_mc_stack_repos.py
+    mod.MCDIR = "/nonexistent/mc-autogrind-selftest"  # some checks use real card ids; never read their live task files
+    mod.HOLD = os.path.join(mod.MCDIR, "hold.json")
     mod.mc_boat.BOAT_CLAUDE_PROFILE = "mc-autogrind-test-none"  # never the live profile: its sign-in can be gone
-    mod.mc_boat.BOAT_CLAUDE_LANE = mod.mc_boat.BOAT_LOGIN_FAILED = "/nonexistent/mc-autogrind-selftest-lane.json"
+    # Every mc_boat state file, also ones added later: a live boat-claude-model-refused.json failed this suite on the rig
+    # (card unit-omp-discord-bot-oss-sync-fix).
+    _live = os.path.join(mod.mc_boat.STATE, "")
+    for _k, _v in list(vars(mod.mc_boat).items()):
+        if isinstance(_v, str) and _v.startswith(_live):
+            setattr(mod.mc_boat, _k, os.path.join("/nonexistent/mc-autogrind-selftest", os.path.basename(_v)))
     fails = []
     # Card bwrap-elevated-profile-release-store: every self-test card has its host-only release record (the fields
     # decide); unreleased-record cases are in test_mc_release_store.py and the check below.
@@ -2949,8 +2956,9 @@ def run_selftest(mod, script_path=None):
                   bool(mod.start_refusal({"id": "x", "risk": "service-deploy", "tags": "kb autostart"}, [], sat)), True)
             mod.mc_release_store.is_released = _real_is_released
             with tempfile.TemporaryDirectory() as _rd:
-                _orig_dir = mod.mc_release_store.releases_dir
+                _orig_dir, _orig_sb = mod.mc_release_store.releases_dir, mod.mc_release_store.in_sandbox
                 mod.mc_release_store.releases_dir = lambda home=None: _rd
+                mod.mc_release_store.in_sandbox = lambda: False  # records go to _rd; the suite may run in a job sandbox
                 try:
                     _c = {"id": "x", "risk": "service-deploy", "autostart": "1"}
                     check("release store: fields without a host record do not release",
@@ -2958,7 +2966,7 @@ def run_selftest(mod, script_path=None):
                     mod.mc_release_store.grant("x", "service-deploy")
                     check("release store: fields + host record release", mod.start_refusal(_c, [], sat), None)
                 finally:
-                    mod.mc_release_store.releases_dir = _orig_dir
+                    mod.mc_release_store.releases_dir, mod.mc_release_store.in_sandbox = _orig_dir, _orig_sb
                     mod.mc_release_store.is_released = lambda card, profile, home=None: True
             check("start-refusal: autostart:no tag is no release",
                   bool(mod.start_refusal({"id": "x", "risk": "service-deploy", "tags": "autostart:no"}, [], sat)), True)

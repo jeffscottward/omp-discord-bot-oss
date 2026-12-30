@@ -741,6 +741,64 @@ class PrepareAndExecTests(unittest.TestCase):
             self.assertEqual(mc_isolate.exec_isolated("autogrind", cmd, state_dir=self.state, home=self.home), 0)
         self.assertTrue(os.path.exists(marker))
 
+    def test_browser_relay_reaches_the_sandbox_only_on_its_live_port(self):
+        # Card sandbox-relay-port-stale: the live relay port answers and OMP finds it; an endpoint file for another
+        # program's port opens nothing, also not over IPv6.
+        import socket
+
+        import mc_netns
+        from test_mc_relay_forwarder import FakeRelay, add_endpoint
+
+        if not mc_isolate.bwrap_available() or not mc_netns.pasta_available():
+            self.skipTest("bwrap/pasta unavailable in this environment")
+        relay = FakeRelay(self.home)
+        self.addCleanup(relay.kill)
+        blocked = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(blocked.close)
+        blocked_port = blocked.getsockname()[1]
+        add_endpoint(self.home, os.getpid(), blocked_port)  # newer than the file of the relay
+        info = mc_isolate.prepare_profile("autogrind", state_dir=self.state, home=self.home)
+        probe = """
+import http.client, os, sys
+relay, blocked = int(sys.argv[1]), int(sys.argv[2])
+d = os.path.expanduser("~/.omp/browser-relay/endpoints")
+print(os.listdir(d))
+os.kill(1, 0)  # the check of OMP: the process of the endpoint file exists
+try: open(os.path.join(d, f"1-{blocked}"), "w")
+except OSError as e: print("read-only", e.errno)
+for host, port, path in (("127.0.0.1", relay, "/json/version"), ("127.0.0.1", relay, "/ext"),
+                         ("127.0.0.1", blocked, "/"), ("::1", relay, "/json/version"), ("127.0.0.1", 9224, "/")):
+    try:
+        c = http.client.HTTPConnection(host, port, timeout=5)
+        c.request("GET", path)
+        r = c.getresponse()
+        print(r.status, r.read().decode())
+    except (OSError, http.client.HTTPException) as e: print("closed")
+"""
+        env = _clean_host_env(HOME=self.home, MC_ISOLATE_ALLOWED_REPO=self.tmp)
+        p = subprocess.run([info["launcher"], "--", sys.executable, "-c", probe, str(relay.port), str(blocked_port)],
+                           capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.splitlines(), [f"['1-{relay.port}']", "read-only 30", "200 relay", "403 ", "closed",
+                                                 "closed", "closed"])
+        self.assertEqual(relay.kill(), ["GET /json/version HTTP/1.1"])
+
+    def test_browser_relay_error_does_not_stop_the_job(self):
+        from unittest import mock
+
+        import mc_netns
+        import mc_relay_forwarder
+
+        if not mc_isolate.bwrap_available() or not mc_netns.pasta_available():
+            self.skipTest("bwrap/pasta unavailable in this environment")
+        mc_isolate.prepare_profile("autogrind", state_dir=self.state, home=self.home)
+        env = _clean_host_env(HOME=self.home, MC_ISOLATE_ALLOWED_REPO=self.tmp)
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(mc_relay_forwarder, "live_relays", side_effect=ValueError("boom")) as search:
+                rc = mc_isolate.exec_isolated("autogrind", ["true"], state_dir=self.state, home=self.home)
+        self.assertEqual(rc, 0)
+        search.assert_called_once()
+
     def test_nested_launcher_leaves_zero_dbus_and_keyring_daemons(self):
         if not mc_isolate.bwrap_available():
             self.skipTest("bwrap unavailable in this environment")

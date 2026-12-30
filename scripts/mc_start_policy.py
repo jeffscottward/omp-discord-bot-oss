@@ -27,7 +27,7 @@ START_REFUSE_RULES = {
 }
 _ON = ("1", "true", "yes", "on")
 
-# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001207959552):
+# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001203765248):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
 # (trading orders/arming, risk settings, money movement, trading engine deploys, trading stack, risk conflict,

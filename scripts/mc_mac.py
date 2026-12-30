@@ -194,11 +194,11 @@ def next_model(closed: set[str], requested: str = "", models: Iterable[str] = MA
 
 
 def ledger_panes(event: str = MOVED, ledger: str | None = None) -> set[tuple[str, str]]:
-    """{(card, pane)} of the ledger rows with this event. MOVED: the job went back to the rig because no model worked
+    """{(card, pane)} of the ledger rows with this event, card "" for a job without one. MOVED: the job went back to the rig because no model worked
     on the Mac, so the pane holds no live job and its start is no autogrind try."""
     out = set()
     try:
-        with open(ledger or MAC_LEDGER, encoding="utf-8") as f:
+        with open(ledger or MAC_LEDGER, encoding="utf-8", errors="replace") as f:  # a bad byte loses only its own line
             for ln in f:
                 if f'"{event}"' not in ln:
                     continue
@@ -206,8 +206,8 @@ def ledger_panes(event: str = MOVED, ledger: str | None = None) -> set[tuple[str
                     r = json.loads(ln)
                 except ValueError:
                     continue
-                if r.get("event") == event and r.get("card") and r.get("pane"):
-                    out.add((r["card"], r["pane"]))
+                if r.get("event") == event and r.get("pane"):
+                    out.add((r.get("card") or "", r["pane"]))
     except OSError:
         pass
     return out

@@ -1938,6 +1938,7 @@ def run_bwrap_with_push_broker(
     broker.start()
 
     herdr_proxy = None
+    relay = None
     child: subprocess.Popen[bytes] | None = None
     netns_fds: list[int] = []
     pause_snapshots: list[tuple[str, int, int, int]] = []
@@ -1995,6 +1996,7 @@ def run_bwrap_with_push_broker(
 
         extra_ro_binds = [(broker.sock_dir, broker.sock_dir)] if broker.sock_dir_needs_ro_bind else None
         import mc_netns
+        import mc_relay_forwarder
 
         use_netns = mc_netns.enabled(host_env)
         if not use_netns:
@@ -2005,6 +2007,10 @@ def run_bwrap_with_push_broker(
             info_r, info_w = os.pipe()
             block_r, block_w = os.pipe()
             netns_fds.extend([info_r, info_w, block_r, block_w])
+            relay = mc_relay_forwarder.start_relay_forwarder(info["home"], broker.sock_dir)
+            if relay is not None:
+                endpoints = os.path.join(info["home"], mc_relay_forwarder.RELAY_ENDPOINTS_REL)
+                extra_ro_binds = [*(extra_ro_binds or []), (relay.view, endpoints)]
         bwrap_argv = mc_isolate.build_bwrap_argv(
             info,
             cmd,
@@ -2056,7 +2062,8 @@ def run_bwrap_with_push_broker(
             try:
                 netns_fds.remove(info_r)  # read_child_pid closes it
                 ns_pid = mc_netns.read_child_pid(info_r)
-                mc_netns.setup(ns_pid, profile=info["profile"])
+                mc_netns.setup(ns_pid, profile=info["profile"],
+                               relay=(relay.port, relay.listen_port) if relay is not None else None)
                 os.write(block_w, b"1")
             except BaseException as e:
                 # Kill before the finally closes block_w: EOF on --block-fd would release the job unfiltered. The
@@ -2094,6 +2101,8 @@ def run_bwrap_with_push_broker(
             signal.signal(signal.SIGHUP, prev_sighup)
         if herdr_proxy is not None:
             herdr_proxy.stop()
+        if relay is not None:
+            relay.stop()
         broker.stop()
         if pause_snapshots and child is not None and child.poll() is not None:
             try:

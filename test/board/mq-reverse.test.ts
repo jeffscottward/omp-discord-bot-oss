@@ -1,5 +1,5 @@
 // Owner 2026-11-03 (msg 1450000000461373440): the 📋 Master queue reads from the bottom up.
-// Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001518338048): from the bottom: ✍️ Needs you,
+// Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001514143744): from the bottom: ✍️ Needs you,
 // ⚙️ Running, 🚧 Blockers, ⛔ Blocked, 📊 Stats, Needs Check, then Paused and Queued.
 import { expect, test } from "bun:test";
 import { renderMasterPages, type Row } from "../../src/board/masterqueue.ts";

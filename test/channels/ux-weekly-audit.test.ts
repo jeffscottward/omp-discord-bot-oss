@@ -366,7 +366,7 @@ describe("ux-weekly-audit", () => {
     const msgs: Msg[] = [
       {
         id: "1",
-        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001396703232",
+        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001392508928",
         ts: "2026-12-06T04:22:42.083Z",
         author: "o",
         bot: false,
@@ -374,7 +374,7 @@ describe("ux-weekly-audit", () => {
       },
       {
         id: "2",
-        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001421869056",
+        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001417674752",
         ts: "2026-12-06T18:45:33.884Z",
         author: "o",
         bot: false,
@@ -385,7 +385,7 @@ describe("ux-weekly-audit", () => {
     const allMsgs: Msg[] = [
       {
         id: "0",
-        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001417674752",
+        url: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001413480448",
         ts: "2026-12-06T18:40:00.000Z",
         author: "b",
         bot: true,
@@ -444,11 +444,11 @@ describe("ux-weekly-audit", () => {
   });
 
   test("canonicalMsgKey normalizes Discord message URLs and preserves non-Discord URLs", () => {
-    expect(canonicalMsgKey("https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001430257664")).toBe(
-      "discord:1450000000054525952/1450000001430257664",
+    expect(canonicalMsgKey("https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001426063360")).toBe(
+      "discord:1450000000054525952/1450000001426063360",
     );
-    expect(canonicalMsgKey("https://ptb.discord.com/channels/1450000000033554432/1450000000054525952/1450000001430257664/).")).toBe(
-      "discord:1450000000054525952/1450000001430257664",
+    expect(canonicalMsgKey("https://ptb.discord.com/channels/1450000000033554432/1450000000054525952/1450000001426063360/).")).toBe(
+      "discord:1450000000054525952/1450000001426063360",
     );
     expect(canonicalMsgKey("https://discordapp.com/channels/@me/111/222?foo=bar")).toBe("discord:111/222");
     // Channel-only URL does not match a message key
@@ -470,12 +470,12 @@ describe("ux-weekly-audit", () => {
       content: "channel friction",
     });
     const groups = {
-      CH: [dMsg("1450000001375731712"), dMsg("1450000001392508928"), dMsg("1450000001430257664"), dMsg("1450000001434451968")],
+      CH: [dMsg("1450000001371537408"), dMsg("1450000001388314624"), dMsg("1450000001426063360"), dMsg("1450000001430257664")],
     };
     const items = [
-      { id: "secret-pickup-reusable-until-ttl", t: "", s: "done", src: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001392508928" },
-      { id: "dedicated-master-queue-channel", t: "", s: "done", src: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001430257664" },
-      { id: "master-queue-channel-top-order", t: "", s: "done", src: "https://ptb.discord.com/channels/1450000000033554432/1450000000054525952/1450000001434451968/" },
+      { id: "secret-pickup-reusable-until-ttl", t: "", s: "done", src: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001388314624" },
+      { id: "dedicated-master-queue-channel", t: "", s: "done", src: "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001426063360" },
+      { id: "master-queue-channel-top-order", t: "", s: "done", src: "https://ptb.discord.com/channels/1450000000033554432/1450000000054525952/1450000001430257664/" },
     ];
     // 3 of 4 hits are already done -> only 1 untracked hit remains (< threshold 2)
     expect(selectUxUpgradeCards(groups, items, 2, Date.UTC(2026, 11, 7))).toEqual([]);

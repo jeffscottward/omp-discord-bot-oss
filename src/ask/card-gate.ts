@@ -1,6 +1,6 @@
 /**
  * Card gate-menu-auto-approve (owner 2026-12-23,
- * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001669332992): mc-autoclear R20 asks how a
+ * https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001665138688): mc-autoclear R20 asks how a
  * card that names an owner gate should go on. When the only choices are approve, keep parked or Other, there is nothing
  * to choose: the bot approves the card (🤖 line with ↩️ Reverse) and posts no menu.
  *
@@ -22,7 +22,7 @@ export const CARD_GATE_HEADER =
   "posts one ask with the cost or target and the real options before such a step, and when the card names alternatives and not the one to take. The owner can reverse it with ↩️ Reverse.]";
 
 /**
- * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001673527296:
+ * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000033554432/1450000001174405120/1450000001669332992:
  * trading controls are outside this feature and always stay owner asks). It names the nouns, not each verb with them: a wrong match costs one menu, a miss lets a
  * trading step run without the owner. The trading system, its brokers and hosts, and common tickers count alone
  * ("Resume Vertex"): no list can name every verb. Matched on plainWords(). One line and one literal: scripts/mc_gates.py approval_block reads it from this file.

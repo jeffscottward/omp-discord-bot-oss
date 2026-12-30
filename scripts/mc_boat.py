@@ -1760,7 +1760,7 @@ def rig_chief_sync_local_reason(
     kind = rig_chief_sync_kind(card=card, task_text=task_text)
     return _format_rig_chief_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001455423488):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001451229184):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -2462,7 +2462,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001212153856:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001207959552:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or mc-spawn --boat-only) never falls back to the rig.
 # mc-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, mc-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and mc-boatguard (mc-tick, every minute) closes a boat-only job that runs on the rig.
@@ -3638,7 +3638,7 @@ def is_claude_model(model: str | None) -> bool:
 
 
 # Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000033554432/1450000000054525952/
-# 1450000001233125376): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# 1450000001228931072): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -4300,6 +4300,16 @@ def moved_panes(ledger: str | None = None) -> set[tuple[str, str]]:
     import mc_mac
 
     return {p for ev in (LOGIN_MOVED, BILLING_MOVED, START_MOVED) for p in mc_mac.ledger_panes(ev, ledger or BOAT_LEDGER)}
+
+
+def all_moved_panes() -> set[tuple[str, str]]:
+    """moved_panes() plus the Mac jobs that went back to the rig (card mac-worker-antigravity-license). Such a pane is no
+    live job of its card: the job starts again in a new pane, or waits for that in the mc-spawn queue."""
+    import mc_mac
+
+    return mc_mac.ledger_panes() | moved_panes()
+
+
 # {"untilMs", "why", "noLogin"}: its own file, because a longer quota pause in BOAT_CLAUDE_LANE would hide a login failure.
 BOAT_LOGIN_FAILED = os.path.join(STATE, "boat-claude-login-failed.json")
 
@@ -4346,9 +4356,13 @@ def _login_failed(now_ms: int) -> dict:
 
 # Card boat-exit-at-start-1228 (2026-12-28): from 18:41 the API answered `404 not_found_error: model: claude-opus-...` to
 # Boat's one enabled login for every Opus model, while Sonnet worked and `omp models` still listed Opus. Metadata cannot
-# show that, so a refused start is the proof. Account "*" = no login of the profile can take the model now. {"refused"|"told": {"<account key>|<model id>": ms}}: no email, no token.
+# show that, so a refused start is the proof. {"refused"|"told": {"<account key>|<model id>": ms}}: no email, no token.
+# Account "*" = every enabled login refused the model ("logins": hashes of these logins). NO_LOGIN_NOW = one refused it and
+# the others are used up, busy or broken.
 BOAT_MODEL_REFUSED = os.path.join(STATE, "boat-claude-model-refused.json")
-MODEL_REFUSED_ALERT_MS = 24 * 3600_000
+NO_LOGIN_NOW = "busy"
+# Card boat-404-recurs: with 60 min, a job lost its start on Boat every few hours. A new sign-in ends the hold at once.
+MODEL_REFUSED_MS = 24 * 3600_000  # the hold of a refusal, and one alert in this time
 
 
 def _model_id(model: str | None) -> str:
@@ -4362,20 +4376,28 @@ def claude_model_refused(elapsed_s: float, output: str, model: str) -> bool:
             and text.endswith(f"(model: {_model_id(model)})"))
 
 
-def _model_refusals() -> dict[str, dict[str, int]]:
+def _model_refusals() -> dict[str, dict]:
     try:
         with open(BOAT_MODEL_REFUSED, encoding="utf-8") as f:
             st = json.load(f)
-        return {part: {str(k): int(v) for k, v in st[part].items()} for part in ("refused", "told")}
+        return {**{part: {str(k): int(v) for k, v in st[part].items()} for part in ("refused", "told")},
+                "logins": {str(k): [str(x) for x in v] for k, v in (st.get("logins") or {}).items()}}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return {"refused": {}, "told": {}}
+        return {"refused": {}, "told": {}, "logins": {}}
 
 
 def refused_claude_accounts(model: str | None, now_ms: int) -> set[str]:
-    """Keys of the logins that refused `model` less than CLAUDE_PAUSE_MIN ago ("*" too). After that, one start tries again."""
+    """Keys of the logins that refused `model` less than MODEL_REFUSED_MS ago ("*" too), and NO_LOGIN_NOW for
+    CLAUDE_PAUSE_MIN. After that, one start tries again."""
     end = f"|{_model_id(model)}"
-    return {k[:-len(end)] for k, at in _model_refusals()["refused"].items()
-            if k.endswith(end) and now_ms - at < CLAUDE_PAUSE_MIN * 60_000}
+    return {k[:-len(end)] for k, at in _model_refusals()["refused"].items() if k.endswith(end)
+            and now_ms - at < (CLAUDE_PAUSE_MIN * 60_000 if k == NO_LOGIN_NOW + end else MODEL_REFUSED_MS)}
+
+
+def _enabled_logins() -> list[str] | None:
+    """Hashes of the enabled logins of the profile (metadata only), or None when it is not readable."""
+    rows = claude_login_rows(boat_claude_db())
+    return None if rows is None else [claude_account_key(r["who"]) for r in rows if r["ok"]]
 
 
 def mark_claude_model_refused(account: str | None, model: str, now_ms: int) -> bool:
@@ -4388,15 +4410,16 @@ def mark_claude_model_refused(account: str | None, model: str, now_ms: int) -> b
     with open(BOAT_MODEL_REFUSED + ".lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         st = _model_refusals()
-        new = now_ms - st["told"].get(key, 0) >= MODEL_REFUSED_ALERT_MS
+        new = now_ms - st["told"].get(key, 0) >= MODEL_REFUSED_MS
         st["refused"][key] = now_ms
         if new:
             st["told"][key] = now_ms
-        end, since = f"|{_model_id(model)}", now_ms - CLAUDE_PAUSE_MIN * 60_000
-        n = sum(k.endswith(end) and at > since and not k.startswith("*") for k, at in st["refused"].items())
-        logins = claude_login_rows(boat_claude_db())  # None = not readable: the next start asks the login export
-        if logins is not None and n >= sum(r["ok"] for r in logins):
+        end, since = f"|{_model_id(model)}", now_ms - MODEL_REFUSED_MS
+        n = sum(k.endswith(end) and at > since and k not in ("*" + end, NO_LOGIN_NOW + end) for k, at in st["refused"].items())
+        logins = _enabled_logins()  # None = not readable: the next start asks the login export
+        if logins is not None and n >= len(logins):
             st["refused"][f"*{end}"] = st["told"][f"*{end}"] = now_ms  # the alert for this login says it too
+            st["logins"][f"*{end}"] = logins
         tmp = f"{BOAT_MODEL_REFUSED}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f)
@@ -4406,10 +4429,16 @@ def mark_claude_model_refused(account: str | None, model: str, now_ms: int) -> b
 
 def boat_claude_model_down(model: str | None, now_ms: int) -> str | None:
     """Why no login of the profile can run `model` now, else None. Decided when a start was refused, so a login that is
-    disabled later never counts against the others; a new sign-in through claude-login-watch clears the record."""
-    if is_claude_model(model) and "*" in refused_claude_accounts(model, now_ms):
-        return f"login: no Claude login on Boat has access to {_model_id(model)}"
-    return None
+    disabled later never counts against the others. A new sign-in through claude-login-watch clears the record. A login
+    that was added or replaced in another way ends "*": nobody tested it yet."""
+    if not is_claude_model(model):
+        return None
+    keys = refused_claude_accounts(model, now_ms)
+    if "*" in keys:
+        tested, logins = _model_refusals()["logins"].get(f"*|{_model_id(model)}"), _enabled_logins()
+        if tested is None or logins is None or set(logins) <= set(tested):
+            return f"login: no Claude login on Boat has access to {_model_id(model)}"
+    return f"login: no Claude login on Boat can run {_model_id(model)} now" if NO_LOGIN_NOW in keys else None
 
 
 def boat_claude_login_down(now_ms: int | None = None, model: str | None = None) -> str | None:

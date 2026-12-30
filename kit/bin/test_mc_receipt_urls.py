@@ -36,7 +36,7 @@ class McReceiptUrlTests(unittest.TestCase):
     def test_fit_url_safe_preserves_long_discord_url(self):
         fit = self.ns["_fit_url_safe"]
         prefix = "a" * 980 + " Discord "
-        url = "https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001514143744"
+        url = "https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001509949440"
         out = fit(prefix + url, 1000)
         self.assertIn(url, out)
 
@@ -46,9 +46,9 @@ class McReceiptUrlTests(unittest.TestCase):
             safe("https://discord.com/channels/1450000000033554432/1450000000297795584/1581"),
             "",
         )
-        full = "https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001514143744"
+        full = "https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001509949440"
         self.assertEqual(safe(full), full)
-        dm = "https://discord.com/channels/@me/1450000000297795584/1450000001514143744"
+        dm = "https://discord.com/channels/@me/1450000000297795584/1450000001509949440"
         self.assertEqual(safe(dm), dm)
 
 

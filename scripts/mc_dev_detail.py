@@ -1,5 +1,5 @@
 """Developer details are no owner question (card ask-no-developer-detail, owner 2026-12-29,
-https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001753219072).
+https://discord.com/channels/1450000000033554432/1450000000297795584/1450000001749024768).
 
 is_dev_detail(text) is the Python twin of src/ask/dev-detail.ts isDevDetail: True only when each sentence of a text has one of
 the fixed forms for the cleanup of test leftovers or a test run. Both read the forms from src/ask/dev-detail.json;

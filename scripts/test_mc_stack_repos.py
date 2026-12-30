@@ -644,7 +644,7 @@ class StackRepoTest(StackRepoBase):
     OWNER_FLOW = {"id": "gr-owner-flow-notes", "area": "example-org", "stack": "example-org", "l": PR206,
                   "t": "Example Org: half-way price rule, $100k planned fee, calls and texts, always a double close",
                   "tags": ["example-org", "auction", "pricing", "docs"],
-                  "src": "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001694498816"}
+                  "src": "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001690304512"}
 
     def both(self, card):
         """The repo of the card before and after its task file exists."""

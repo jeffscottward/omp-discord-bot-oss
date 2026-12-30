@@ -146,6 +146,16 @@ def run_selftest(mod, script_path=None):
     a_pl_live = D(id="pl-live", s="planned", job="W", n="reconciled")
     ok(a_pl_live and a_pl_live[0][1][1] == "running" and "working: 🔧 Work" in a_pl_live[0][1][2],
        f"R3 promotes planned card with live working pane to running: {a_pl_live}")
+    # Card boat-404-recurs: a job that left Boat waits in the mc-spawn queue as `planned`. Its old pane still works for some
+    # seconds; `running` would make the queue drop the new start.
+    ctx["moved"] = {("mv", "p1")}
+    for job in ("p1", "t1", "W"):
+        ok(D(id="mv", s="planned", job=job, n="📥 Queued by mc-spawn: x") == [], f"R3 leaves a card with a moved pane in the queue (job={job})")
+    ctx["item_jobs"]["mv"] = ["p1"]
+    ok(D(id="mv", s="planned", n="📥 Queued by mc-spawn: x") == [], "a moved pane is not linked as the job again")
+    ok(D(id="mv", s="running", job="p1", n="x") == [], "no R5/R8 while mc-spawn starts the job again")
+    a = D(id="other", s="planned", job="p1", n="x"); ok(a and a[0][1][1] == "running", f"the pane still counts for another card: {a}")
+    del ctx["item_jobs"]["mv"], ctx["moved"]
     # Card autoclear-parked-r20-stale-job: backlog too, because autogrind starts a released backlog card without a move to planned.
     for st in ("planned", "backlog"):
         gone_why, stop_why = f"R5 stale job on {st} card unlinked", f"R8 stale stopped job on {st} card unlinked"
@@ -911,7 +921,7 @@ def run_selftest(mod, script_path=None):
     ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
     a20_b = mod.decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
     ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001241513984): the posted R20 menu shows the choices the
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001237319680): the posted R20 menu shows the choices the
     # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
     import tempfile
     mod.DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")

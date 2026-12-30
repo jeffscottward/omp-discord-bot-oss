@@ -31,7 +31,7 @@ test("summary preserves bullets, neutralizes control/bidi chars, redacts before 
   expect(cleanSummary(boundarySecret, 600)).not.toContain("syntheticBoundary");
   expect(cleanSummary("Heading\n---\nBody\n===")).toBe("Heading\n\nBody");
   // cleanAction preserves Discord snowflake IDs, redacts credentials, and falls back when empty
-  const url = "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001585446912";
+  const url = "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001581252608";
   expect(cleanAction(url)).toBe(url);
   expect(cleanAction("https://example.test/cb?token=secret123")).toBe("[redacted credential URL]");
   expect(cleanAction("\u200b   \t")).toBe("Open Discord and answer it");

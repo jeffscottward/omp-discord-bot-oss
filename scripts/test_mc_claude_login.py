@@ -262,7 +262,10 @@ class Worker(Base):
         cmd = self.check_moved(r, lines)
         self.assertEqual(lines("boat.log"), [])
         self.assertEqual(cmd[cmd.index("--boat") + 1], "off")  # named, so the job cannot come back to Boat
-        self.assertIsNotNone(mc_boat.named_rig_need(cmd[cmd.index("--rig-need") + 1]))
+        need = cmd[cmd.index("--rig-need") + 1]
+        self.assertIsNotNone(mc_boat.named_rig_need(need))
+        import mc_mac
+        self.assertIsNone(mc_mac._hardware_reason("", {"id": "c1"}, need, False))  # the Mac uses the logins of the rig
         self.assertEqual(cmd[cmd.index("--isolate") + 1], "autogrind")  # an unattended job stays isolated
         self.assertIn("--no-worktree", cmd)
 
@@ -318,6 +321,19 @@ class Worker(Base):
         self.assertEqual((r.returncode, lines("boat.log"), len(lines("spawn.log"))), (75, [], 2), r.stderr)
         self.assertFalse(os.path.exists(mc_boat.BOAT_LOGIN_FAILED))
 
+    def test_two_jobs_at_the_same_time_give_one_alert(self):
+        """The second job passed the first check before the first job recorded the refusal."""
+        make_db(self.boat_db, [("a@x.com", None, 1)])
+        now = int(time.time() * 1000)
+        mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now)
+        w, alerts = load("mc-boat-worker"), []
+        args = mock.Mock(model=CLAUDE, card="c1", pane="wB:p1", ledger=mc_boat.BOAT_LEDGER)
+        with mock.patch.object(w, "_alert", alerts.append), mock.patch.object(w, "_start_again", return_value=75), \
+                mock.patch.object(w, "mc_boat", mc_boat), contextlib.redirect_stderr(None):
+            self.assertEqual(w._leave_boat_no_claude_login(args, "x", mc_boat.ClaudeModelRefusedError("x")), 75)
+        self.assertEqual(alerts, [])
+        self.assertNotIn(mc_boat.NO_LOGIN_NOW, mc_boat.refused_claude_accounts(CLAUDE, now))
+
     def test_boat_only_job_waits_for_a_login_with_the_model(self):
         make_db(self.boat_db, [("a@x.com", None, 1)])
         r, lines = self.run_worker("--no-mc-bridge", "--boat-only", omp_says=API_404)
@@ -335,6 +351,14 @@ class Worker(Base):
             self.assertIsNotNone(mc_boat.boat_claude_login_down(model=CLAUDE))
             self.assertIsNone(mc_boat.boat_claude_login_down())
         self.assertEqual([c[0] for c in lines("boat.log")].count("new"), 1)  # no second try
+        now = int(time.time() * 1000)  # the second login can be free again soon, so this state ends after an hour
+        self.assertIsNone(mc_boat.boat_claude_login_down(now + 3601_000, CLAUDE))
+        self.assertIn(mc_boat.claude_account_key("id1"), mc_boat.refused_claude_accounts(CLAUDE, now + 3601_000))
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", EXPIRED, 1)])  # its failed refresh disabled the second login
+        mc_boat.mark_claude_model_refused(mc_boat.NO_LOGIN_NOW, CLAUDE, now)
+        self.assertIsNotNone(mc_boat.boat_claude_login_down(now + 3601_000, CLAUDE))  # the only enabled login refused the model
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 9)])
+        self.assertIsNone(mc_boat.boat_claude_login_down(now + 3601_000, CLAUDE))  # it signed in again
         self.assertFalse([c for c in lines("mc.log") if c[0] == "receipt"])
 
     def test_three_other_errors_in_a_row_stop_claude_on_boat(self):
@@ -393,25 +417,39 @@ class ModelRefused(Base):
         self.assertNotIn("; error", mc_boat.classify_no_receipt(5, "bye")[1])
         self.assertNotIn("; error", mc_boat.classify_no_receipt(5, '404 {"type":"error" broken}')[1])
 
-    def test_only_this_model_leaves_boat_and_only_for_an_hour(self):
+    def test_only_this_model_leaves_boat_and_only_for_a_day(self):
         make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", EXPIRED, 1)])
         now, down = int(time.time() * 1000), mc_boat.boat_claude_login_down
+        day = 86400_000
         self.assertTrue(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now))
-        self.assertFalse(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + 3601_000))  # the owner is told once a day
-        self.assertIn("has access to claude-opus-5-6", down(now + 3602_000, CLAUDE))
-        self.assertIsNone(down(now + 3602_000, SONNET))
-        self.assertIsNone(down(now + 3602_000))
-        self.assertIsNone(down(now + 2 * 3601_000, CLAUDE))  # one start tries again
+        for later in (1, 3601_000, day - 1):  # card boat-404-recurs: an hour later the next job lost its start again
+            self.assertIn("has access to claude-opus-5-6", down(now + later, CLAUDE))
+            self.assertIsNone(down(now + later, SONNET))
+            self.assertIsNone(down(now + later))
+        self.assertIsNone(down(now + day, CLAUDE))  # one start tries again
+        self.assertTrue(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + day))  # the owner is told once a day
+        self.assertFalse(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + day + 1))
+        mc_boat.clear_boat_login_failed()
         make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 2)])
-        self.assertTrue(mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now + 86400_000))
-        self.assertIsNone(down(now + 86400_001, CLAUDE))  # the second login can have the model
+        mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now)
+        self.assertIsNone(down(now + 1, CLAUDE))  # the second login can have the model
         make_db(self.boat_db, [("a@x.com", EXPIRED, 1), ("b@x.com", None, 2)])
-        self.assertIsNone(down(now + 86400_001, CLAUDE))  # also after the first one ended
+        self.assertIsNone(down(now + 1, CLAUDE))  # also after the first one ended
         make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 2)])
-        mc_boat.mark_claude_model_refused("acct-2", CLAUDE, now + 86400_000)
-        self.assertIsNotNone(down(now + 86400_001, CLAUDE))
+        mc_boat.mark_claude_model_refused("acct-2", CLAUDE, now + 2 * 3600_000)  # hours after the first login
+        self.assertIsNotNone(down(now + 2 * 3600_000 + 1, CLAUDE))
+        make_db(self.boat_db, [("a@x.com", None, 1), ("b@x.com", None, 2), ("c@x.com", None, 3)])
+        self.assertIsNone(down(now + 2 * 3600_000 + 1, CLAUDE))  # nobody tested a login that was added by hand
+        make_db(self.boat_db, [("a@x.com", EXPIRED, 1), ("b@x.com", EXPIRED, 2), ("c@x.com", None, 3)])
+        self.assertIsNone(down(now + 2 * 3600_000 + 1, CLAUDE))  # also when it replaced the others
+        make_db(self.boat_db, [("a@x.com", EXPIRED, 1), ("b@x.com", None, 2)])
+        self.assertIsNotNone(down(now + 2 * 3600_000 + 1, CLAUDE))
+        self.assertNotIn("x.com", read(mc_boat.BOAT_MODEL_REFUSED))  # no email in the file
+        st = json.loads(read(mc_boat.BOAT_MODEL_REFUSED))
+        write(mc_boat.BOAT_MODEL_REFUSED, json.dumps({k: st[k] for k in ("refused", "told")}))
+        self.assertIsNotNone(down(now + 2 * 3600_000 + 1, CLAUDE))  # a file from before this field still counts
         mc_boat.clear_boat_login_failed()  # a new sign-in
-        self.assertIsNone(down(now + 86400_001, CLAUDE))
+        self.assertIsNone(down(now + 2 * 3600_000 + 1, CLAUDE))
         os.unlink(self.boat_db)
         mc_boat.mark_claude_model_refused("acct-1", CLAUDE, now)
         self.assertIsNone(down(now + 1, CLAUDE))  # not readable: a second login can exist, the next start finds out
@@ -448,6 +486,29 @@ class ModelRefused(Base):
                 with self.assertRaises(mc_boat.ClaudeModelRefusedError):
                     mc_boat.build_claude_bundle(3600, omp_bin="omp", run=run, model=CLAUDE)
                 self.assertIn(b"T1", mc_boat.build_claude_bundle(3600, omp_bin="omp", run=run, model=SONNET))
+
+
+class OldPane(Base):
+    """Card boat-404-recurs: mc-autoclear reads the ledgers itself (the rule R3 is in its own self-test)."""
+
+    def test_a_queued_card_is_not_set_to_running_by_its_old_pane(self):
+        web = os.path.join(self.td, "web")
+        os.makedirs(os.path.join(web, "chief", "receipts"))
+        cards = ("left-boat", "left-mac", "works")
+        write(os.path.join(web, "chief", "items.json"), json.dumps({"items": [
+            {"id": c, "t": c, "s": "planned", "job": f"wB:{c}", "n": "x", "area": "x", "changed": "2026-01-01 00:00"} for c in cards]}))
+        write(os.path.join(web, "chief", "running.json"), json.dumps({"jobsOk": True, "jobs": [
+            {"id": f"wB:{c}", "tabLabel": c, "status": "working"} for c in cards]}))
+        for name, event, card in (("boat-sandboxes.jsonl", "start-moved", "left-boat"), ("mac-jobs.jsonl", "moved", "left-mac")):
+            write(os.path.join(self.td, name), json.dumps({"event": event, "card": card, "pane": f"wB:{card}"}) + "\n")
+        bins = os.path.join(self.td, "bin")
+        os.makedirs(bins)
+        for name in ("herdr", "boat", "systemctl", "ssh", "mc"):
+            write(os.path.join(bins, name), "#!/bin/sh\nexit 1\n", 0o755)
+        env = dict(os.environ, HOME=self.td, REPORTS_WEB_DIR=web, MC_SPAWN_STATE=self.td, PATH=f"{bins}:{os.environ['PATH']}")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "kit", "bin", "mc-autoclear"), "--dry-run"],
+                           capture_output=True, text=True, env=env, timeout=120)
+        self.assertEqual([c for c in cards if f"R3 job working: mc set {c} running" in r.stdout], ["works"], r.stdout[-2000:] + r.stderr[-2000:])
 
 
 NOW = 1798387200  # 2026-12-27 11:00 New York time
