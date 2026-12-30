@@ -413,10 +413,9 @@ def card_needs_mac(c):
     return isinstance(c, dict) and bool(MAC_NEED_RE.search(mac_need_text(c)))
 
 
-def active_blocked_receipt(card, rec):
-    """Return `rec` when it is the active blocked receipt for `card` (matching card id and not strictly older than
-    numeric card['receipt']), else None."""
-    if not isinstance(card, dict) or not isinstance(rec, dict) or rec.get("result") != "blocked":
+def _active_receipt(card, rec, result):
+    """`rec` when it is a `result` receipt of `card` and not strictly older than numeric card['receipt'], else None."""
+    if not isinstance(card, dict) or not isinstance(rec, dict) or rec.get("result") != result:
         return None
     cid = str(card.get("id") or "")
     if not cid or rec.get("card") not in (None, "", cid):
@@ -427,6 +426,44 @@ def active_blocked_receipt(card, rec):
         if ts_s is None or int(ts_s * 1000) < int(raw_cr):
             return None
     return rec
+
+
+def active_blocked_receipt(card, rec):
+    """Return `rec` when it is the active blocked receipt for `card` (matching card id and not strictly older than
+    numeric card['receipt']), else None."""
+    return _active_receipt(card, rec, "blocked")
+
+
+# Written when the LAST job or start left no receipt (mc-spawn, mc-autoclear R5/R8/R12, mc-audit F2/F3 and JEV), some of them
+# behind the note of an earlier receipt.
+_NO_RECEIPT_MARK = re.compile(r"^\W*mc-spawn\b|\[(?:job (?:ended|stopped); no receipt|job stopped; queued|JEV: job stopped|job ended without a report|silent \d+ min; no receipt"
+                              r"|running with no job|job was the always-on)\b", re.I)
+
+
+def failed_receipt(card, rec):
+    """Return `rec` when the last job of `card` ended with this failed receipt, else None. chief/receipts/<card>.json keeps the
+    receipt of an earlier job, so a "needs check" in the note must come from that receipt (mc-autoclear R11 text) and not from
+    a later start or job that broke (mc-spawn, its queue, mc-stallheal, mc-autoclear R5/R8). A stop ("⏹️ Stopped") changes
+    nothing: a stopped card is not started again because of it."""
+    rec, note = _active_receipt(card, rec, "failed"), str((card or {}).get("n") or "")
+    if rec is None or _NO_RECEIPT_MARK.search(note):
+        return None
+    return rec if "🧾 Receipt failed" in note or not re.search(r"needs check", note, re.I) else None
+
+
+MEDIC_ENDED = "Desktop Medic ended this incident with a failed receipt; a new crash starts a new job"
+
+
+def medic_ended(card, rec):
+    """True for a Desktop Medic incident card that its job ended with a failed receipt (card audit-medic-failed-restart).
+    Desktop Medic (self-healing-harness src/desktop-medic) counts its own attempts and starts the job of a new crash itself, so
+    no scheduler starts the card again. Only `partial`: a card that Desktop Medic, Chief or the owner moved on is a normal card.
+    Incident cards have the id medic-<host>-...; follow-up cards for a developer have the tag too, and they stay normal."""
+    if not isinstance(card, dict) or card.get("s") != "partial" or card.get("queued"):
+        return False
+    tags = card.get("tags")
+    tags = tags if isinstance(tags, list) else re.split(r"[\s,]+", str(tags or ""))
+    return "desktop-medic" in tags and str(card.get("id") or "").startswith("medic-") and failed_receipt(card, rec) is not None
 
 
 CI_FRESH_S = 1800  # ci_watch reads each PR about every minute; an older read means that it no longer watches this wait

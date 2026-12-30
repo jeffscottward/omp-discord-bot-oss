@@ -7787,7 +7787,7 @@
       "kit/bin"
     ],
     "moduleCount": 97,
-    "totalLines": 83121,
+    "totalLines": 83187,
     "edgeCount": 275,
     "topLevelEdgeCount": 204,
     "lazyEdgeCount": 71,
@@ -7852,19 +7852,19 @@
       },
       {
         "path": "kit/bin/mc-autoclear",
-        "lines": 2099
+        "lines": 2104
       },
       {
         "path": "scripts/mc-unblock",
         "lines": 1943
       },
       {
-        "path": "scripts/mc_autogrind_text.py",
-        "lines": 1899
+        "path": "scripts/mc_gates.py",
+        "lines": 1902
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 1865
+        "path": "scripts/mc_autogrind_text.py",
+        "lines": 1899
       },
       {
         "path": "scripts/mc-harness-evals",
@@ -7904,7 +7904,7 @@
       },
       {
         "path": "scripts/mc-audit",
-        "lines": 1507
+        "lines": 1531
       },
       {
         "path": "scripts/mc_releasable.py",

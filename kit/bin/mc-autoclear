@@ -36,7 +36,8 @@ flow like all others; automatic flow never arms trading, places/changes live ord
     unreadable file counts as empty; card fm-spawnq-not-idle), not waiting on a CI that mc-spawn ci_watch
     watches (ci-wait.json in the same folder; mc_gates.ci_wait_pr, card idle-skip-ci-wait), and unchanged for more than 2 h is listed as "⏳ idle" in idle.json
     (the card itself is not edited). "No job" = no Herdr pane working or active in the last 10 min, and no tagged
-    unit that is running or waiting for its timer (a waiting timer = blocked on time). mc-sweep.timer
+    unit that is running or waiting for its timer (a waiting timer = blocked on time). A Desktop Medic incident card that
+    ended with a failed receipt is not idle either (mc_gates.medic_ended, card audit-medic-failed-restart). mc-sweep.timer
     (every 2 h) starts one OMP sweep session when idle.json lists items.
  R11 receipt (Orca #3, 2026-10-19): a new worker-done receipt chief/receipts/<card>.json (written by
     `mc receipt`) closes the card by contract: done -> done; failed -> partial "needs check"; blocked with a q/src
@@ -1504,6 +1505,10 @@ def idle_scan(items, ctx):
             and s.get("state") in ("running", "waiting") for s in ctx.get("services", []))]
         if js["live"] or js["recent"] or timers:
             continue  # a job works on it now, or a timer will run it (blocked on time)
+        # An own `until` was set after the failure (R11 drops an older one). It is over here (skip_card), so the card is due.
+        if not it.get("until") and mc_gates.medic_ended(it, (ctx.get("receipt") or (lambda _i: None))(iid)):
+            skipped.append({"id": iid, "reason": mc_gates.MEDIC_ENDED})
+            continue
         last = last_touch(it)
         if now - last <= IDLE_S:
             continue

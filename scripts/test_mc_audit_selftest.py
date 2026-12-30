@@ -177,6 +177,89 @@ def run_selftest(mod, script_path=None):
     ok(f2["chk"]["kind"] == "retry-cap" and f2["chk"]["fix"] == "needs-you", f"after 2 tries -> needs you: {f2.get('chk')}")
     f3 = {f["id"]: f for f in mod.audit(items, {**ctx, "receipts": rc, "fail_tries": {"chk": {"other cause": 5}}})}
     ok(f3["chk"]["kind"] == "needs-check", "a new cause gets its own 2 tries")
+    # Card audit-medic-failed-restart: Desktop Medic ends its own incidents; F4, F7 and the sweep never start one again
+    fail_n = "🧾 Receipt failed (12-30 07:55): not repaired. (job was wB:p1) [needs check]"
+    lost_n = "mc-spawn: tab x [job ended; no receipt; needs check]"
+    med = lambda iid="medic-mac-crash-chrome", s="partial", n=fail_n, tags=("desktop-medic", "machines"), **kw: mk(iid, s, n=n, tags=list(tags), **kw)
+
+    def med_find(it, tries=0, res="failed", rec=None, rev=False, **c):
+        r = {"card": it["id"], "result": res, "tsMs": 5, "summary": "not repaired: the page runs out of memory", **(rec or {})}
+        cx = {**ctx, "receipts": {it["id"]: r}, "fail_tries": {it["id"]: {mod.fail_cause({**r, "result": "failed"}): tries}}, **c}
+        fs = mod.audit([it, mk("dep", "partial", blockedBy=[it["id"]]), mk("a-done", "done"), mk("b-done", "done", blocks=[it["id"]] if rev else [])], cx)
+        b = mod.buckets([it], fs, cx, {})
+        return {f["id"]: f for f in fs}, next(k_ for k_, v_ in b.items() if v_)
+
+    for task in (False, True):
+        for tries in (0, 2, 5):
+            f, b = med_find(med(), tries, plannable=lambda _it, t=task: t)
+            ok("medic-mac-crash-chrome" not in f and b == "gated", f"a failed Desktop Medic incident is left alone (tries {tries}, task {task}): {f} {b}")
+            ok(f["dep"]["kind"] == "unclear", f"nothing moves it, so a card that waits for it gets a question: {f}")
+    f, _ = med_find(med("fix-medic", tags=("desktop-medic", "autogrind")))
+    ok(f["fix-medic"]["kind"] == "needs-check", f"a follow-up card for a developer has the tag too; it flows: {f}")
+    f, _ = med_find(med(tags=("machines",)))
+    ok(f["medic-mac-crash-chrome"]["kind"] == "needs-check", f"no tag: a normal card: {f}")
+    # A new crash still starts a job: only the partial card of the last failed job is left alone, not the job of a new crash.
+    f, _ = med_find(med(n=lost_n))
+    ok(f["medic-mac-crash-chrome"]["kind"] == "needs-check" and "without a receipt" in f["medic-mac-crash-chrome"]["why"],
+       f"a later job that ended without a receipt flows; the old failed receipt is not its result: {f}")
+    f, _ = med_find(med(receipt="9"))
+    ok("without a receipt" in f["medic-mac-crash-chrome"]["why"], f"a receipt older than the applied one is no result: {f}")
+    f, _ = med_find(med(s="running", n="x"))
+    ok(f["medic-mac-crash-chrome"]["kind"] == "no-job", f"a running incident card keeps its rules: {f}")
+    _, b = med_find(med(s="planned"))
+    ok(b == "moving", f"a planned incident card waits for its start, no gate: {b}")
+    f, _ = med_find(med(n="📨 answered 08:30: try again", queued=int((now - 3600) * 1000)))
+    ok(f["medic-mac-crash-chrome"]["kind"] == "answered", f"an owner answer still goes on: {f}")
+    # A start that broke before its job wrote a receipt is no failed receipt (mc-spawn, its queue, mc-stallheal, the JEV judge)
+    broke = ("[prompt not submitted; needs check] mc-spawn: tab x: herdr timed out", "📥 mc-spawn queue: the queued start failed 3 times; left the queue; needs check",
+             "❌ Turn crashed: x; dead pane wB:p1 closed; needs check (mc-stallheal)", "mc-spawn: tab x [JEV: job stopped; needs check]")
+    for n_ in broke:
+        f, _ = med_find(med(n=n_))
+        ok("without a receipt" in f.get("medic-mac-crash-chrome", {}).get("why", ""), f"the job of a new crash that never got going flows: {n_} {f}")
+    for n_ in ("⛔ mc-spawn could not start the job: the disk is low", "mc-spawn: tab x (wB:p1)"):
+        f, b = med_find(med(n=n_))
+        ok(b == "unclassified" and "dep" not in f, f"a start that was refused is no failed receipt; the 30 min alert and the sweep see it: {n_} {f} {b}")
+    f, _ = med_find(med(n=fail_n + " [JEV: job stopped; needs check]"))
+    ok("without a receipt" in f["medic-mac-crash-chrome"]["why"], f"the mark of a later job behind the old receipt text: {f}")
+    f, _ = med_find(med(), spawnq={"medic-mac-crash-chrome": {"stack": "machines", "position": 1}})
+    ok(not f, f"a queued start is coming: no question about a card that waits for it: {f}")
+    f, b = med_find(med(n="⛔ External: waits on Instagram. Receipt failed 2026-12-30 08:11."))
+    ok("medic-mac-crash-chrome" not in f and b == "gated", f"a note that Chief wrote after the failure changes nothing: {f} {b}")
+    # F1/F8 start it only for something new since the failed receipt; a done blocker must not start it after each failure
+    after, before = {"tsMs": old + 60_000}, {"tsMs": old - 60_000}
+    for rev in (False, True):
+        it_ = lambda **kw: med(**({} if rev else {"blockedBy": ["a-done"]}), **kw)
+        f, _ = med_find(it_(), rec=before, rev=rev)
+        ok(f["medic-mac-crash-chrome"]["kind"] == "unblocked" and "dep" not in f, f"a fix that is done after the failure starts it (reverse link {rev}): {f}")
+        f, _ = med_find(it_(), rec=after, rev=rev)
+        ok("medic-mac-crash-chrome" not in f, f"a fix that was done before the failure does not (reverse link {rev}): {f}")
+        f, _ = med_find(it_(cts=int(now * 1000), h=int(now * 1000)), rec=before, rev=rev)
+        ok(not f, f"F1 starts it after the grace period: no question about a card that waits for it (reverse link {rev}): {f}")
+    f = {x["id"]: x for x in mod.audit([med(blockedBy=["gate"]), mk("gate", "planned", until="2026-06-01")],
+                                       {**ctx, "receipts": {"medic-mac-crash-chrome": {"result": "failed", "tsMs": 5, "summary": "x"}}})}
+    ok(f["medic-mac-crash-chrome"]["kind"] == "unblocked", f"a blocker whose wait ended after the failure counts too: {f}")
+    for bad in ("abc", "1.5", [1], {"x": 1}):
+        fs = mod.audit([med(blockedBy=["odd"]), mk("odd", "done", doneAt=bad)], {**ctx, "receipts": {"medic-mac-crash-chrome": {"result": "failed", "tsMs": 5, "summary": "x"}}})
+        ok(isinstance(fs, list), f"a bad doneAt stops no audit: {bad!r}")
+    f, b = med_find(med(blockedBy=["ghost"]), rec=after)
+    ok(f["medic-mac-crash-chrome"]["kind"] == "unclear", f"an unknown blocker is still a question: {f}")
+    ss0, mod.mc_gates.time_gate = mod.mc_gates.time_gate, lambda *_a, **_k: None  # the window is open
+    try:
+        f, _ = med_find(med(window="market-closed"))
+        ok("medic-mac-crash-chrome" not in f, f"F8: an old window does not start it: {f}")
+    finally:
+        mod.mc_gates.time_gate = ss0
+    f, _ = med_find(med(until="2026-01-01"))
+    ok(f["medic-mac-crash-chrome"]["kind"] == "gate-passed" and f.get("dep", {}).get("kind") != "unclear", f"F8: an until set after the failure is an order to start it: {f}")
+    # The needs-check text names the failed receipt when the last job wrote one.
+    f, _ = med_find(med("plain", tags=()))
+    ok("(failed receipt)" in f["plain"]["why"] and "without a receipt" not in f["plain"]["why"], f"failed receipt is named: {f}")
+    for n_ in (lost_n, "x [job stopped; no receipt; needs check]", "x [silent 30 min; no receipt; needs check]", "x [running with no job; needs check]",
+               "x [job was the always-on a.service; needs check]", "x [job ended without a report; needs check]", fail_n + " [job ended; no receipt; needs check]", *broke):
+        f, _ = med_find(med("plain", tags=(), n=n_))
+        ok("without a receipt" in f["plain"]["why"], f"no receipt from the last job: {n_} {f}")
+    f, _ = med_find(med("plain", tags=()), res="done")
+    ok("without a receipt" in f["plain"]["why"], f"only a failed receipt counts: {f}")
     ok(mod.menu_urls({"stillOpen": [{"question": "q", "url": "U-open"}]}) == ["U-open"], "a linked open menu is the card's menu (ux-one-menu-per-card)")
     ok(mod.menu_urls({"asks": [{"questions": [{"url": "U-new"}]}], "stillOpen": [{"url": "U-open"}]}) == ["U-new"] and mod.menu_urls({}) == [], "a posted menu wins; none: no url")
     # Card ux-audit-c: non-owner decided takes precedence over asks (by id, url, or unkeyed) and suppresses stillOpen; owner kind keeps asks.
@@ -239,8 +322,10 @@ def run_selftest(mod, script_path=None):
         # Card autogrind-never-park: main() blocks a card that failed twice the same way on a cause card; no menu, no park.
         os.makedirs(os.path.join(mcdir, "receipts"))
         json.dump({"card": "f7", "tsMs": 1, **rc["chk"]}, open(os.path.join(mcdir, "receipts", "f7.json"), "w"))
-        json.dump({"items": [{"id": "f7", "t": "Do it", "area": "x", "stack": "chief", "s": "partial", "n": "x [job ended; needs check]", "cts": 1}]},
-                  open(os.path.join(mcdir, "items.json"), "w"))
+        json.dump({"items": [{"id": "f7", "t": "Do it", "area": "x", "stack": "chief", "s": "partial", "n": "x [job ended; needs check]", "cts": 1},
+                             {"id": "medic-rig-crash-x", "t": "Desktop error", "area": "machines", "stack": "machines", "s": "partial", "n": fail_n, "cts": 1,
+                              "tags": ["desktop-medic", "machines"]}]}, open(os.path.join(mcdir, "items.json"), "w"))
+        json.dump({"card": "medic-rig-crash-x", "tsMs": 1, **rc["chk"]}, open(os.path.join(mcdir, "receipts", "medic-rig-crash-x.json"), "w"))
         json.dump({"jobsOk": True, "jobs": []}, open(os.path.join(mcdir, "running.json"), "w"))
         keep7 = {k: getattr(mod, k) for k in ("ITEMS", "RUNNING", "LOG", "HERE", "STATE", "SPAWN_QUEUE", "CI_LEDGER", "IDLE", "post", "notify", "OUT", "jev_pass")}
         mod.HERE, mod.STATE, mod.SPAWN_QUEUE = mcdir, os.path.join(mcdir, "audit-state.json"), os.path.join(mcdir, "spawn", "queued.jsonl")
@@ -250,7 +335,7 @@ def run_selftest(mod, script_path=None):
         mod.IDLE, mod.CI_LEDGER, mod.jev_pass = os.path.join(mcdir, "idle.json"), os.path.join(mcdir, "ci-wait.json"), lambda *_a, **_k: None
         menus = []
         mod.post, mod.notify = (lambda *x: menus.append(x) or {}), (lambda *x: None)
-        json.dump({"failTries": {"f7": {cause: 2}}}, open(mod.STATE, "w"))
+        json.dump({"failTries": {"f7": {cause: 2}, "medic-rig-crash-x": {cause: 2}}}, open(mod.STATE, "w"))
         try:
             mod.main(False, False)
             mod.main(False, False)  # the next pass asks nothing about the cause card that waits for its start
@@ -260,6 +345,8 @@ def run_selftest(mod, script_path=None):
         by7 = {i["id"]: i for i in json.load(open(os.path.join(mcdir, "items.json")))["items"]}
         ok(by7["f7"]["s"] == "blocked" and by7["f7"].get("blockedBy") == "retry-cause-f7" and by7["retry-cause-f7"]["s"] == "planned" and not menus,
            f"F7 blocks the card on its cause card: {by7} {menus}")
+        ok(by7["medic-rig-crash-x"]["s"] == "partial" and by7["medic-rig-crash-x"]["n"] == fail_n and "retry-cause-medic-rig-crash-x" not in by7,
+           f"main() starts and blocks no failed Desktop Medic incident (card audit-medic-failed-restart): {by7}")
         asks = [mod.question([{"id": "w", "t": "T", "root": r, "rootTitle": "R", "rootClass": rcl}]) for r, rcl in (("", "none"), ("x", "missing"), ("x", "parked"))]
         ok(not any("park" in str(o).lower() for q7 in asks for o in q7["options"]), f"no auditor menu offers a park: {asks}")
     finally:

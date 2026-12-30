@@ -299,6 +299,18 @@ def run_selftest(mod, script_path=None):
             P(id="h3", changed=recent, hist=[{"by": "autoclear", "cts": ms(now - 5 * 3600)}, {"by": "autoclear", "cts": ms(now - 60)}])]
     got2 = {i["id"] for i in mod.idle_scan(its2, ctx)[0]}
     ok(got2 == {"h1", "h3"}, f"only autoclear wrote recently -> still idle: {sorted(got2)}")
+    # R10 + Desktop Medic (card audit-medic-failed-restart): the 2 h sweep never starts an incident that ended with a failed receipt
+    med = {"tags": ["desktop-medic", "machines"], "n": "🧾 Receipt failed (12-30 07:55): not repaired. [needs check]"}
+    its_m = [P(id="medic-mac-crash-a", **med), P(id="medic-mac-crash-b", **{**med, "n": "x [job ended; no receipt; needs check]"}),
+             P(id="medic-mac-crash-c", **med), P(id="medic-mac-crash-d", **med, queued="1"), P(id="fix-medic", **med),
+             P(id="medic-mac-crash-e", **{**med, "n": "📥 mc-spawn queue: the queued start failed 3 times; left the queue; needs check"}),
+             P(id="medic-mac-crash-f", **{**med, "n": "⛔ mc-spawn could not start the job: the disk is low"}),
+             P(id="medic-mac-crash-g", **{**med, "n": "⛔ External: the vendor has the fix. " + med["n"]}, until="2026-01-01"),  # its wait is over
+             P(id="medic-mac-crash-h", **med, until="2099-01-01")]
+    recs_m = {i["id"]: {"card": i["id"], "result": "blocked" if i["id"].endswith("-c") else "failed", "tsMs": 5, "summary": "x"} for i in its_m}
+    idl_m, skp_m = mod.idle_scan(its_m, {**ctx, "receipt": recs_m.get})
+    ok({i["id"] for i in idl_m} == {"medic-mac-crash-b", "medic-mac-crash-c", "medic-mac-crash-d", "medic-mac-crash-e", "medic-mac-crash-f", "medic-mac-crash-g", "fix-medic"}
+       and [s for s in skp_m if s["id"] != "medic-mac-crash-h"] == [{"id": "medic-mac-crash-a", "reason": mod.mc_gates.MEDIC_ENDED}], f"R10 Desktop Medic: idle={idl_m} skipped={skp_m}")
     # R10 + mc-spawn queue (card fm-spawnq-not-idle): a queued card is not idle; the same card without an entry is
     import tempfile
     with tempfile.TemporaryDirectory(prefix="mc-autoclear-sq-") as td:

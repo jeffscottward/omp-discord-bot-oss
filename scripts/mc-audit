@@ -15,8 +15,10 @@ Findings:
  F3 daemon-job    running card whose only job is an always-on service (no timer, not transient or one-shot), no pane, no beat and no
                   real change for 6 h -> job removed (mc-autoclear R3 would raise it again), partial
                   "[job was the always-on <unit>; needs check]" + flow.
- F4 needs-check   partial card flagged "needs check" (job ended/stopped/silent without a receipt) and no job -> flow
-                  at once (mc-autoclear R10 would wait 2 h).
+ F4 needs-check   partial card flagged "needs check" (failed receipt, or job ended/stopped/silent without a receipt) and
+                  no job -> flow at once (mc-autoclear R10 would wait 2 h). Not a Desktop Medic incident card after a
+                  failed receipt (mc_gates.medic_ended, card audit-medic-failed-restart): F4 and F7 leave it alone; F1 and F8
+                  start it only for a blocker that ended (done, or its own wait over) or an `until` that was set after it.
  F5 unclear       partial/blocked card whose blocker chain ends at a parked (planned/backlog) card, a missing card
                   or a loop (a held card counts as the owner's step) -> ✍️ Needs you: ONE ask menu in Chief for all new ones (max 5),
                   card q = its menu, state waiting with an action. mc-needs-ntfy sends the ntfy push.
@@ -572,6 +574,18 @@ def audit(items, ctx):
     ci_waits = {iid for iid in J if all(r in by and cleared(by[r], now, pending_done) for r in edges.get(iid, []))
                 and mc_gates.ci_wait_pr(by[iid], (ctx.get("receipts") or {}).get(iid), ctx.get("ci_ledger"), now)}
     working = lambda iid: J[iid]["live"] or J[iid]["recent"] or J[iid]["timer"] or iid in ci_waits
+
+    def medic_over(it):
+        """A Desktop Medic incident that ended with a failed receipt, with nothing new since then: no blocker that ended later,
+        and no own `until` (mc-autoclear R11 drops an older one with the receipt)."""
+        rec = (ctx.get("receipts") or {}).get(it.get("id"))
+        if not mc_gates.medic_ended(it, rec) or it.get("until"):
+            return False
+        rec_s = mc_gates.receipt_ts_s(rec) or 0
+
+        def ended_s(b):  # when a blocker stopped to hold (see cleared())
+            return mc_retarget._parse_ms(b.get("doneAt") or b.get("cts")) / 1000 if b.get("s") == "done" else iso_ts(b.get("until"))
+        return not any(r in by and rec_s < ended_s(by[r]) <= now for r in edges.get(it["id"], []))
     found, flow = [], set()
     qflow = set()  # F1/F4/F6 cards that wait in the mc-spawn queue: not in `flow`, but still moving for F5 (as before)
 
@@ -666,6 +680,8 @@ def audit(items, ctx):
                 add(it, "rig-approved", f"{who.replace(' already', '')} one start outside the sandbox: {url}. Read that message, do only the step it names, "
                     "and start the job with `mc-spawn --isolate off` (also with --queue) and a label without 🤖", "flow")
                 continue
+        if medic_over(it):
+            continue  # Desktop Medic ended the incident; it starts the job of a new crash itself
         if s in ("partial", "planned", "blocked") and refs and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:
             if s != "planned" or fix == "flow":  # a planned card with a task file is mc-autogrind's already
                 eff_fix = "flow" if s == "planned" else fix
@@ -685,13 +701,17 @@ def audit(items, ctx):
                 unjob=bool(pjk.get("unjob")), keep_units=pjk.get("keep_units", []), seen=seen_f8)
             continue
         if s == "partial" and not open_bb and not working(iid):
+            last_rec = (ctx.get("receipts") or {}).get(iid)
+            if mc_gates.medic_ended(it, last_rec):
+                continue  # F1 or F8 starts it when it is due (medic_over)
             if NEEDS_CHECK.search(str(it.get("n") or "")) and quiet:
-                cause = fail_cause((ctx.get("receipts") or {}).get(iid))
+                cause = fail_cause(last_rec)
                 tries = ((ctx.get("fail_tries") or {}).get(iid) or {}).get(cause or "", 0)
                 if cause and tries >= MAX_FAIL_TRIES:
                     add(it, "retry-cap", f"failed {tries} times with the same cause: {cause[:80]}", "needs-you", cause=cause)
                 else:
-                    add(it, "needs-check", "flagged needs check (job ended or stopped without a receipt); nothing works on it", fix,
+                    ended = "failed receipt" if mc_gates.failed_receipt(it, last_rec) else "job ended or stopped without a receipt"
+                    add(it, "needs-check", f"flagged needs check ({ended}); nothing works on it", fix,
                         **({"cause": cause} if cause else {}), **(_plan_job_kw(it) if fix == "plan" else {}))
             elif it.get("queued") and now - float(it.get("queued") or 0) / 1000 > ANSWER_S and quiet:
                 # Post-review R2-m1: an answer to an autogrind skip-heal ask (try once more / park / drop; mistake / real)
@@ -725,6 +745,8 @@ def audit(items, ctx):
         if x.get("s") in ("planned", "backlog"):
             return "parked"
         if x.get("s") == "partial":
+            if medic_over(x) and not spawn_queued(x, ctx):
+                return "unknown"  # nothing starts it again, so a card that waits for it needs a question
             return "bot"  # mc-autoclear R10 + the sweep move idle partial cards
         if x.get("s") == "done" and x.get("id") in pending_done:
             return "bot"  # Boat MR open / active orphan-pr-* still pending (card autoclear-boat-mr-retarget-race)
@@ -1041,6 +1063,8 @@ def buckets(items, found, ctx, skips):
             b, why = "moving", f"{s} (transient blocked receipt); mc-autogrind resumes it when a slot is free"
         elif s in ("partial", "blocked") and rec_iso:
             b, why = "gated", mc_gates.ISOLATE_OFF_TRACE_MSG
+        elif not open_bb and mc_gates.medic_ended(it, (ctx.get("receipts") or {}).get(iid)):
+            b, why = "gated", mc_gates.MEDIC_ENDED
         elif s in ("partial", "blocked") and rec_no_auto:
             b, why = "gated", "blocked receipt marked no auto-resume / external / CI wait"
         elif open_bb:
