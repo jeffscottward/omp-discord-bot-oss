@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 245,
-  "edgeCount": 733,
+  "moduleCount": 246,
+  "edgeCount": 739,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9297
+      "lines": 9300
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -208,11 +208,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10803
+      "lines": 10806
     },
     "src/ask": {
-      "modules": 26,
-      "lines": 8200
+      "modules": 27,
+      "lines": 8550
     },
     "src/board": {
       "modules": 27,
@@ -264,7 +264,7 @@
     },
     "src/runtime": {
       "modules": 5,
-      "lines": 2051
+      "lines": 2053
     },
     "src/security": {
       "modules": 13,
@@ -287,22 +287,22 @@
       "lines": 589
     },
     {
-      "path": "src/format/mention.ts",
-      "fanIn": 21,
-      "fanOut": 0,
-      "lines": 57
-    },
-    {
       "path": "src/ask/ask.ts",
-      "fanIn": 20,
+      "fanIn": 21,
       "fanOut": 7,
       "lines": 1441
     },
     {
       "path": "src/core/turbo-log.ts",
-      "fanIn": 20,
+      "fanIn": 21,
       "fanOut": 2,
       "lines": 825
+    },
+    {
+      "path": "src/format/mention.ts",
+      "fanIn": 21,
+      "fanOut": 0,
+      "lines": 57
     },
     {
       "path": "src/security/redact.ts",
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9297
+      "lines": 9300
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -548,6 +548,7 @@
         "src/ask/decider-repeat.ts",
         "src/ask/decider.ts",
         "src/ask/onemenu.ts",
+        "src/ask/routing-trial.ts",
         "src/ask/stalebutton.ts",
         "src/ask/stepmenu.ts",
         "src/ask/textanswer.ts",
@@ -669,7 +670,8 @@
       ],
       "importedBy": [
         "src/ask/decider-repeat.ts",
-        "src/ask/decider.ts"
+        "src/ask/decider.ts",
+        "src/ask/routing-trial.ts"
       ]
     },
     {
@@ -680,7 +682,8 @@
         "src/core/turbo-log.ts"
       ],
       "importedBy": [
-        "src/ask/decider.ts"
+        "src/ask/decider.ts",
+        "src/ask/routing-trial.ts"
       ]
     },
     {
@@ -711,6 +714,7 @@
         "src/core/turbo-log.ts"
       ],
       "importedBy": [
+        "src/ask/routing-trial.ts",
         "src/http.ts",
         "src/main.ts"
       ]
@@ -793,6 +797,21 @@
         "src/ask/textanswer.ts",
         "src/board/needsyou.ts",
         "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/routing-trial.ts",
+      "cluster": "src/ask",
+      "lines": 350,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/decider-format.ts",
+        "src/ask/decider-gates.ts",
+        "src/ask/decider.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/runtime/auto-decider-runtime.ts"
       ]
     },
     {
@@ -1592,6 +1611,7 @@
         "src/ask/decider-gates.ts",
         "src/ask/decider-repeat.ts",
         "src/ask/decider.ts",
+        "src/ask/routing-trial.ts",
         "src/board/queued.ts",
         "src/core/effect-runtime.ts",
         "src/format/outbound.ts",
@@ -2362,7 +2382,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9297,
+      "lines": 9300,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -3573,8 +3593,9 @@
     {
       "path": "src/runtime/auto-decider-runtime.ts",
       "cluster": "src/runtime",
-      "lines": 249,
+      "lines": 251,
       "imports": [
+        "src/ask/routing-trial.ts",
         "src/core/turbo-log.ts"
       ],
       "importedBy": [
@@ -4352,6 +4373,31 @@
     {
       "from": "src/ask/reask.ts",
       "to": "src/ask/card-gate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/routing-trial.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/routing-trial.ts",
+      "to": "src/ask/decider-format.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/routing-trial.ts",
+      "to": "src/ask/decider-gates.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/routing-trial.ts",
+      "to": "src/ask/decider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/routing-trial.ts",
+      "to": "src/core/turbo-log.ts",
       "typeOnly": false
     },
     {
@@ -7407,6 +7453,11 @@
     {
       "from": "src/router/warmlight.ts",
       "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/auto-decider-runtime.ts",
+      "to": "src/ask/routing-trial.ts",
       "typeOnly": false
     },
     {

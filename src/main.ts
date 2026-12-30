@@ -151,7 +151,7 @@ import { JobQueue, jobPreview } from "./jobs/queue.ts";
 import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob } from "./board/queuestate.ts";
 import { jobReaction } from "./jobs/jobstate.ts";
 import { redact } from "./security/redact.ts";
-import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, setApprovalIdCheck } from "./ask/decider.ts";
+import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, type SetContext, setApprovalIdCheck } from "./ask/decider.ts";
 import { CARD_GATE_HEADER, CARD_GATE_RULE, cardGateId, cardGateOf, ownerCard, reverseArgs, riskOf } from "./ask/card-gate.ts";
 import { DecisionLog, type DecisionEntry } from "./ask/decisionlog.ts";
 import { noteIsLate, showWorking } from "./jobs/working.ts";
@@ -242,7 +242,7 @@ import { refreshSecretValues as refreshCoreSecrets } from "./core/redact.ts";
 import { botMachines, getBotRegistry } from "./runtime/bot-machines.ts";
 import { hasChiefActiveJobs, selectHardPauseTargets, selectYieldableJobs } from "./runtime/pause-yield.ts";
 import { finalizeStatusChrome, finalizeStatusChromeBatch, type ChromeOutcome } from "./runtime/working-chrome.ts";
-import { countPriorAutoDecisions, evaluateAutoRepeat } from "./runtime/auto-decider-runtime.ts";
+import { countPriorAutoDecisions, evaluateAutoRepeat, recordTrial } from "./runtime/auto-decider-runtime.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { resolveBuildCommit } from "./ops/buildrev.ts";
@@ -2072,7 +2072,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
   const allDecisions = decisions.all();
   const recent = allDecisions.filter((e) => e.kind !== "owner" && !e.reversedAt && now - e.at < AUTO_REPEAT_MS);
   const same = (e: DecisionEntry, q: AskQuestion) => e.key === questionKey(q.question) && (card ? e.card === card : e.channelId === home.target.id);
-  const v = classifySet(questions, {
+  const ctx: SetContext = {
     // Only a real `true` turns it on (a string "false" in config.json must not count as on).
     off: CONFIG.features.autoDecide !== true || decisions.off(),
     cardRisk: risk ?? undefined,
@@ -2083,7 +2083,8 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
     prose,
     burst: recent.filter((e) => e.channelId === home.target.id && now - e.at < 3600_000).length >= AUTO_BURST,
     delegatedBefore: (q) => recent.some((e) => e.kind === "delegate" && same(e, q)),
-  });
+  };
+  const v = classifySet(questions, ctx);
   // Canonical 24h repeat-loop & hourly burst guard (src/runtime/auto-decider-runtime.ts).
   const repeatChecks = v.owner
     ? []
@@ -2113,6 +2114,8 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
         return { q, qi, qKey, plannedChoice, counts, evalRes, priorEntry };
       });
   const escalated = repeatChecks.find((c) => c.evalRes.action === "escalate_owner");
+  // Card ask-routing-fewer-dev-questions: write down what three new rules would do. It decides nothing.
+  recordTrial(STATE_DIR, { questions, ctx, verdict: v, ...(escalated ? { escalated: escalated.evalRes.reason } : {}) }, { channelId: home.target.id, card, redact: redactLine, log });
   const warnOnceAll = repeatChecks.length > 0 && repeatChecks.every((c) => c.evalRes.action === "warn_once_and_record" && c.priorEntry);
   const autoRepeatCount = warnOnceAll
     ? 1

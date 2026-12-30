@@ -17,6 +17,8 @@
  */
 import { turboHub, turboLog, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 
+export { recordTrial } from "../ask/routing-trial.ts"; // main.ts is at its import limit
+
 const FILE = "src/runtime/auto-decider-runtime.ts";
 
 export const DEFAULT_AUTO_BURST_LIMIT = 12;

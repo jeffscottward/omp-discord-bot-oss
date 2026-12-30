@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 245
-- **Internal dependency edges:** 733
+- **Source modules:** 246
+- **Internal dependency edges:** 739
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,8 +13,8 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10803 |
-| `src/ask` | 26 | 8200 |
+| `src` | 5 | 10806 |
+| `src/ask` | 27 | 8550 |
 | `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
@@ -27,7 +27,7 @@
 | `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2792 |
 | `src/router` | 11 | 3736 |
-| `src/runtime` | 5 | 2051 |
+| `src/runtime` | 5 | 2053 |
 | `src/security` | 13 | 2716 |
 | `src/skilleval` | 8 | 3625 |
 | `src/voice` | 11 | 2122 |
@@ -41,9 +41,9 @@ None (0 strongly connected components of size > 1).
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 4 | 589 |
+| `src/ask/ask.ts` | 21 | 7 | 1441 |
+| `src/core/turbo-log.ts` | 21 | 2 | 825 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
-| `src/ask/ask.ts` | 20 | 7 | 1441 |
-| `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/router/router.ts` | 16 | 5 | 917 |
 | `src/board/needsyou.ts` | 13 | 9 | 1032 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9297 |
+| `src/main.ts` | 149 | 0 | 9300 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 16 | 3 | 765 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9297 |
+| `src/main.ts` | 9300 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
