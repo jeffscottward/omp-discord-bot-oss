@@ -107,7 +107,7 @@ const RUN_ELSEWHERE: Record<string, string> = {
   "scripts/test_mc_spawn_drain_lock.py": "test/mc/mc-spawn-drain-lock.test.ts",
   "scripts/test_mc_rename.py": "test/ops/mc-rename.test.ts",
   "scripts/test_mc_env.py": "test/ops/mc-rename.test.ts",
-  "scripts/test_oss_sync.py": "test/ops/oss-sync-limits.test.ts (its other tests need gitleaks)",
+  "scripts/test_oss_sync.py": "test/ops/oss-sync-limits.test.ts (its other tests do not run in CI)",
 };
 
 /** Files that no command runs. A comment or the py_compile list of kit/test.sh names a file and does not run it. */
