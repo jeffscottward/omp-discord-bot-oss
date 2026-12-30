@@ -22,7 +22,7 @@ import type { HookEvent } from "../jobs/runfeed.ts";
 import { isWorkingCard } from "./statuskeeper.ts";
 import type { StackDef } from "../router/router.ts";
 import { emojiKey } from "../router/stackemoji.ts";
-import { categoryOrder, paneStack, parseStackCategories, stackCategoryName, type StackCard } from "../router/stackcats.ts";
+import { categoryOrder, paneStack, parseStackCategories, stackCategoryName, surePaneStack, type StackCard } from "../router/stackcats.ts";
 
 import type {
   Decision, LivePane, Machine, MirrorEntry, MirrorOptions, PaneQueueChannelSync,
@@ -1102,8 +1102,10 @@ export class Mirror {
         // Owner 2026-10-30: a pane channel moves to its stack category (made here when missing, one at a time).
         let moved = false;
         if (split && !pinned && moves < MOVES_PER_PASS) {
-          const s = stackOf(p);
-          if (!(stackCats[s] ?? []).includes(ch.parentId ?? "")) {
+          // Already in a stack category: move only when a card (or a fixed rule) names the stack, never on a guess.
+          const placed = Object.values(stackCats).some((ids) => ids.includes(ch.parentId ?? ""));
+          const s = placed ? surePaneStack(p, cards, stacks) : stackOf(p);
+          if (s !== undefined && !(stackCats[s] ?? []).includes(ch.parentId ?? "")) {
             const target = await stackParent(s, true);
             if (target !== undefined && target !== ch.parentId) moved = await move(ch, target, s);
           }

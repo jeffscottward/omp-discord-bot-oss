@@ -10,7 +10,7 @@
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1835
+      "lines": 1837
     },
     {
       "path": "src/format/devicecodes.ts",
@@ -244,7 +244,7 @@
     },
     "src/mirror": {
       "modules": 12,
-      "lines": 3619
+      "lines": 3621
     },
     "src/ops": {
       "modules": 16,
@@ -260,7 +260,7 @@
     },
     "src/router": {
       "modules": 11,
-      "lines": 3736
+      "lines": 3750
     },
     "src/runtime": {
       "modules": 5,
@@ -388,7 +388,7 @@
       "path": "src/mirror/mirror.ts",
       "fanOut": 18,
       "fanIn": 3,
-      "lines": 1835
+      "lines": 1837
     },
     {
       "path": "src/http.ts",
@@ -2828,7 +2828,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1835,
+      "lines": 1837,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -3533,7 +3533,7 @@
     {
       "path": "src/router/stackcats.ts",
       "cluster": "src/router",
-      "lines": 93,
+      "lines": 107,
       "imports": [
         "src/core/chief.ts",
         "src/router/router.ts",
@@ -7787,7 +7787,7 @@
       "kit/bin"
     ],
     "moduleCount": 97,
-    "totalLines": 83187,
+    "totalLines": 83190,
     "edgeCount": 275,
     "topLevelEdgeCount": 204,
     "lazyEdgeCount": 71,
@@ -7960,7 +7960,7 @@
       },
       {
         "path": "scripts/purge-archive.py",
-        "lines": 794
+        "lines": 797
       },
       {
         "path": "kit/bin/auth-pane",

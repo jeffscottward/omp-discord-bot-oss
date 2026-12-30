@@ -36,16 +36,9 @@ function under(dir: string, base: string): boolean {
  * 5. the fallback stack (Chief general).
  */
 export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], fallback = "chief"): string {
-  const known = new Set(stacks.map((s) => s.name));
-  const text = `${p.tab} ${p.short ?? ""}`.replace(/-/g, " ");
-  if (/\bvertex\b/i.test(text) && known.has("vertex")) return "vertex";
-  if (isChiefName(p.tab) && known.has(fallback)) return fallback;
-  // Card jobs name a Herdr pane id, tab id or tab label (mc-autoclear job_state matches the same set).
-  const names = new Set([p.paneId, p.tabId ?? "", p.tab, p.short ?? ""].map((x) => x.trim().toLowerCase()).filter(Boolean));
-  const mine = cards
-    .filter((c) => typeof c.stack === "string" && known.has(c.stack) && jobTags(c.job).some((t) => names.has(t)))
-    .sort((a, b) => Number(a.s === "done") - Number(b.s === "done") || Number(b.cts ?? 0) - Number(a.cts ?? 0));
-  if (mine[0]) return mine[0].stack as string;
+  const sure = surePaneStack(p, cards, stacks, fallback);
+  if (sure !== undefined) return sure;
+  const text = paneText(p);
   const scores = keywordScores(text, stacks);
   if (scores[0] && scores[0].score > (scores[1]?.score ?? 0)) return scores[0].stack;
   const home = homedir();
@@ -56,7 +49,28 @@ export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], 
     .filter((s) => s.dir && !broad.has(s.dir) && cwd && under(cwd, s.dir))
     .sort((a, b) => b.dir.length - a.dir.length)[0];
   if (byDir) return byDir.name;
-  return known.has(fallback) ? fallback : (stacks[0]?.name ?? fallback);
+  return stacks.some((s) => s.name === fallback) ? fallback : (stacks[0]?.name ?? fallback);
+}
+
+/** The tab words the stack rules read. */
+const paneText = (p: StackPane): string => `${p.tab} ${p.short ?? ""}`.replace(/-/g, " ");
+
+/**
+ * Rules 1 and 2 of paneStack (the word "vertex", the Chief tab, a card that names the pane); undefined when only a
+ * guess from the tab name or folder is left. A channel that already sits in a stack category moves only on these:
+ * a card names its pane for part of the job only, so the guess moved channels back and forth between stacks and left
+ * one-channel and empty categories behind (card discord-categories-merge-1230).
+ */
+export function surePaneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], fallback = "chief"): string | undefined {
+  const known = new Set(stacks.map((s) => s.name));
+  if (/\bvertex\b/i.test(paneText(p)) && known.has("vertex")) return "vertex";
+  if (isChiefName(p.tab) && known.has(fallback)) return fallback;
+  // Card jobs name a Herdr pane id, tab id or tab label (mc-autoclear job_state matches the same set).
+  const names = new Set([p.paneId, p.tabId ?? "", p.tab, p.short ?? ""].map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const mine = cards
+    .filter((c) => typeof c.stack === "string" && known.has(c.stack) && jobTags(c.job).some((t) => names.has(t)))
+    .sort((a, b) => Number(a.s === "done") - Number(b.s === "done") || Number(b.cts ?? 0) - Number(a.cts ?? 0));
+  return mine[0]?.stack as string | undefined;
 }
 
 /** Category name for a stack: "💹 trading" for the first, "💹 trading 2" for the next overflow category. */

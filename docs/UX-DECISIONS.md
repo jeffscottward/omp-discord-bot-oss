@@ -224,6 +224,10 @@ decision, and record the new date.
   no process in the tab. The channel is not moved (owner 2026-10-23). `scripts/purge-archive.py` deletes it after
   7 days with no message and no open work, once the learners processed its log (owner 2026-11-05,
   msg 1450000000499122176; this replaces the earlier rule that kept every finished channel in 📦 Archive).
+  `config.json` `mirror.stackIdleDays` gives a stack a shorter time. Each run deletes at most 10 channels, empty duplicates and then the oldest
+  first; the hourly run takes the rest (card discord-categories-merge-1230).
+- A channel in a stack category moves to another stack only when a card, the word "vertex" or the Chief tab names it.
+  A guess from the tab name or folder places a new channel, and never moves a placed one (same card).
 - Card links to deleted channels (owner 2026-11-12, card ux-stable-threads-links): after its deletes, each
   purge-archive run (not the bot's server-full sweep; the next hourly run covers it) points every card whose `l`/`src`/`q` links a deleted channel at its saved copy
   (reports/web/discord-archive/<id>.html, rendered from the JSON copy, at the linked message) via `mc relink`:

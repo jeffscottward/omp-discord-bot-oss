@@ -35,6 +35,8 @@ A candidate is deleted only when ALL of these hold:
   leaves config.json and the mirror makes the stack's category again on demand (owner 2026-11-07, card channel-purge-stuck).
 Usage: purge-archive.py [--dry-run] [--json] [--drop-categories] [--ignore-learned] [--empty-dupes] [--idle-days N] [--drop-oldest N] [--relink-saved]
 --idle-days N: idle days before a delete (default 7, the owner rule; the daily run passes 7 explicitly).
+Every run deletes at most DROP_MAX (10) channels, empty duplicates first, then oldest activity; the hourly timer takes the rest (card
+  discord-categories-merge-1230). A dry run shows the same cap.
 --drop-oldest N (owner 2026-11-07, server at the 500-channel limit): delete only the N (1..10) unprotected candidates with the
   oldest last activity, in any category, without waiting for the learners; each gets a JSON + HTML copy first. The bot runs it
   with --hold id,id,... (channels it uses right now; always held).
@@ -639,8 +641,9 @@ def main():
         if held.get(r["id"]): r["delete"], r["reason"] = False, held[r["id"]]
 
     # Owner 2026-11-05 (msg 1450000000499122176): the 2026-11-01 40-channel gate is superseded; every eligible candidate
-    # goes, oldest first (decide() already applied the idle rule and the holds).
-    eligible = sorted((r for r in results if r["delete"]), key=lambda r: int(by_id[r["id"]].get("last_message_id") or r["id"]))
+    # goes, at most DROP_MAX per run (decide() already applied the idle rule and the holds). Empty duplicates of closed
+    # panes first (they need no wait and fill a category), then the oldest.
+    eligible = sorted((r for r in results if r["delete"]), key=lambda r: (r["reason"] != EMPTY_REASON, int(by_id[r["id"]].get("last_message_id") or r["id"])))
     not_oldest = f"not among the {DROP_OLDEST} oldest (server-full sweep)"
 
     deleted, deleted_ids, pages = [], [], []
@@ -651,8 +654,8 @@ def main():
         fails = 0  # server-full sweep: give up after 2 x N failed channels or one rate limit (review 2026-11-07)
         for r in eligible:
             cat = by_id[r["id"]].get("parent_id") or ""
-            if DROP_OLDEST and max(len(deleted), passed) >= DROP_OLDEST:
-                r["delete"], r["reason"] = False, not_oldest; continue
+            if max(len(deleted), passed) >= (DROP_OLDEST or DROP_MAX):
+                r["delete"], r["reason"] = False, not_oldest if DROP_OLDEST else f"next run: this one already took {DROP_MAX} channels (never more per sweep)"; continue
             if DROP_OLDEST and fails >= 2 * DROP_OLDEST:
                 r["delete"], r["reason"] = False, "server-full sweep stopped after repeated failures"; continue
             try: copy = safety_copy(api, r["id"], r["name"], active)

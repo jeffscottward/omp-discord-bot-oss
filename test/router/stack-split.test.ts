@@ -134,6 +134,28 @@ describe("stack categories", () => {
     expect(pinned.parentId).toBe("PIN");
   });
 
+  // Card discord-categories-merge-1230: the channel of "finish pr 411" went devops -> meta-dev -> devops in 30 minutes,
+  // because its card named the pane only for part of the job.
+  test("a channel in a stack category moves when a card names its stack, and never back on a guess", async () => {
+    const { g, cache, calls, addChan } = guild(0);
+    addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });
+    addChan({ id: "F", name: "🎮 fun", parentId: null, type: 4, position: 5, rawPosition: 5 });
+    addChan({ id: "c1", name: "💹-ibkr-1", parentId: "T", type: 0, rawPosition: 1 });
+    const m = splitMirror({ trading: ["T"], fun: ["F"] });
+    const p = pane("a", "ibkr 1");
+    m.entries = [{ ...p, channelId: "c1", archived: false } as MirrorEntry];
+    m.cards = () => [{ id: "k", s: "running", job: "a", stack: "fun" }];
+    await m.apply(g, "rig", [p]);
+    expect(cache.get("c1")!.parentId).toBe("F");
+    m.cards = () => []; // the card lets go of the pane: the tab name still guesses trading
+    await m.apply(g, "rig", [p]);
+    expect(cache.get("c1")!.parentId).toBe("F");
+    expect(calls).toEqual([]);
+    m.stacks = () => STACKS.filter((s) => s.name !== "fun"); // an unreadable stack catalog moves nothing either
+    await m.apply(g, "rig", [p]);
+    expect(cache.get("c1")!.parentId).toBe("F");
+  });
+
   test("a closed pane's channel in 🖥️ Rig moves when its stack category exists; no category is made for it", async () => {
     const { g, cache, calls, addChan } = guild(0);
     addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });

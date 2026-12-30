@@ -158,11 +158,13 @@ function runMain(home: string, argv: string[]): { summary: Record<string, unknow
   const out = runPy(home, `
 G = "900000000000000000"
 cats = json.load(open(os.path.join(os.environ["HOME"], "cats.json")))
+pa.DROP_MAX = cats.get("max", pa.DROP_MAX)
 idle_unsampled, recent, thread_busy, live, carded, item = sf(NOW - 10 * DAY), sf(NOW - DAY), sf(NOW - 9 * DAY), sf(NOW - 12 * DAY), sf(NOW - 10 * DAY + 5000), sf(NOW - 10 * DAY + 9000)
+second = sf(NOW - (0.5 if cats.get("dupe") else 11) * DAY + 3600_000) if cats.get("second") else None  # a second deletable channel, older than idle_unsampled
 thread, thread_msg = sf(NOW - 9 * DAY + 1000), sf(NOW - DAY)
 card_thread = sf(NOW - 10 * DAY + 6000)  # an old thread of "carded" that an open Chief card links
 chans = [{"id": cats["bot"], "type": 4, "name": "bot"}, {"id": cats["lookup"], "type": 4, "name": "lookup"}]
-chans += [{"id": i, "type": 0, "name": "ch-" + i[-5:], "parent_id": cats["bot"], "last_message_id": i} for i in (idle_unsampled, recent, thread_busy, live, carded, item)]
+chans += [{"id": i, "type": 0, "name": "ch-" + i[-5:], "parent_id": cats["bot"], "last_message_id": None if cats.get("dupe") and i == second else i} for i in (idle_unsampled, recent, thread_busy, live, carded, item, *([second] if second else []))]
 deleted = []
 class R:
     def __init__(self, b): self.b = b
@@ -179,7 +181,7 @@ def urlopen(req, timeout=30):
     if "/messages" in p:
         cid = p.split("/")[2]
         mid = thread_msg if cid == thread else cid
-        return R(json.dumps([] if "before=" in p else [{"id": mid, "timestamp": "2026-10-01T00:00:00Z", "author": {"username": "u"}, "content": "Card: \`msg-card\`" if cid == item else "hi", "attachments": []}]).encode())
+        return R(json.dumps([] if "before=" in p or (cats.get("dupe") and cid == second) else [{"id": mid, "timestamp": "2026-10-01T00:00:00Z", "author": {"username": "u"}, "content": "Card: \`msg-card\`" if cid == item else "hi", "attachments": []}]).encode())
     raise SystemExit("unexpected " + m + " " + p)
 w = lambda p, v: (os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], p)), exist_ok=True), open(os.path.join(os.environ["HOME"], p), "w").write(v if isinstance(v, str) else json.dumps(v)))
 if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/config.json")):
@@ -193,11 +195,12 @@ if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/conf
     w(f".local/state/omp-discord/deleted-archive/20261101T000000/{live}-held.json", {"id": live, "channel": "held", "messages": [], "threads": []})
     w(".local/share/omp-discord-bot/asks.json", {"sets": []})
     w(".local/share/omp-discord-bot/queue.json", {"jobs": []})
-    w(".local/share/omp-discord-bot/agents.json", [{"channelId": i, "archived": True, "machine": "rig"} for i in (idle_unsampled, recent, thread_busy, carded, item)] + [{"channelId": live, "archived": False, "machine": "rig"}])
+    w(".local/share/omp-discord-bot/agents.json", [{"channelId": i, "archived": True, "machine": "rig"} for i in (idle_unsampled, recent, thread_busy, carded, item, *([second] if second else []))] + [{"channelId": live, "archived": False, "machine": "rig"}])
     # each closed channel has an OMP log in the bot's side session folder, 10 days old and never sampled by the learner
-    for i in (idle_unsampled, recent, thread_busy, carded, item):
+    for i in (idle_unsampled, recent, thread_busy, carded, item, *([second] if second else [])):
         f = f".local/share/omp-discord-bot/sessions/{i}/s.jsonl"; w(f, "{}\\n")
         os.utime(os.path.join(os.environ["HOME"], f), (NOW / 1000 - 10 * 86400,) * 2)
+    if cats.get("dupe"): os.unlink(os.path.join(os.environ["HOME"], f".local/share/omp-discord-bot/sessions/{second}/s.jsonl"))
     w(".local/state/daily-skill-bot/runs/2026-11-06/aggregate-input.json", {"window": time.strftime("%Y-%m-%d %H:%M", time.localtime(NOW / 1000 - 11 * 86400)) + " to " + time.strftime("%Y-%m-%d %H:%M", time.localtime(NOW / 1000 - 9 * 86400))})
     w(".local/state/daily-skill-bot/runs/2026-11-06/report.md", "ok")
 pa.urllib.request.urlopen = urlopen
@@ -205,7 +208,7 @@ buf = io.StringIO(); real = sys.stdout; sys.stdout = buf
 pa.main()
 sys.stdout = real
 s = buf.getvalue()
-print(json.dumps({"summary": json.loads(s[s.index("{"):]), "deleted": deleted, "ids": {"idle": idle_unsampled, "recent": recent, "thread": thread_busy, "live": live, "carded": carded, "item": item}}))
+print(json.dumps({"summary": json.loads(s[s.index("{"):]), "deleted": deleted, "ids": {"idle": idle_unsampled, "recent": recent, "thread": thread_busy, "live": live, "carded": carded, "item": item, "second": second}}))
 `, argv);
   return JSON.parse(out) as { summary: Record<string, unknown>; deleted: string[] };
 }
@@ -270,6 +273,26 @@ test("main: dry runs show the open-item hold and delete nothing", () => {
     expect(dry.summary.deletedIds).not.toContain(dry.ids.item!);
     expect(dry.summary.results.find((r) => r.id === dry.ids.item)?.reason).toBe("kept: open item `msg-card` (planned)");
   }
+}, 30_000);
+
+// Card discord-categories-merge-1230: "never more than 10 deletes per sweep" holds for the hourly and daily runs too.
+test("main: a run stops at DROP_MAX deletes, takes the oldest first and leaves the rest for the next run", () => {
+  expect(runPy(tempDir("idle-cap-"), "print(pa.DROP_MAX)").trim()).toBe("10");
+  for (const extra of [[], ["--dry-run"]]) {
+    const home = tempDir("idle-cap-");
+    writeFileSync(join(home, "cats.json"), JSON.stringify({ bot: "1", lookup: "2", max: 1, second: true }));
+    const run = runMain(home, ["--json", ...extra]) as unknown as { summary: { deletedIds: string[]; results: { id: string; delete: boolean; reason: string }[] }; deleted: string[]; ids: Record<string, string> };
+    expect(run.summary.deletedIds).toEqual([run.ids.second!]); // idle 11 days, the other one 10 days
+    expect(run.deleted).toEqual(extra.length ? [] : [run.ids.second!]);
+    expect(run.summary.results.find((r) => r.id === run.ids.idle)).toMatchObject({ delete: false, reason: "next run: this one already took 1 channels (never more per sweep)" });
+  }
+}, 30_000);
+
+test("main: an empty duplicate channel of a closed pane goes before an older idle channel", () => {
+  const home = tempDir("idle-dupe-");
+  writeFileSync(join(home, "cats.json"), JSON.stringify({ bot: "1", lookup: "2", max: 1, second: true, dupe: true }));
+  const run = runMain(home, ["--json", "--empty-dupes"]) as unknown as { deleted: string[]; ids: Record<string, string> };
+  expect(run.deleted).toEqual([run.ids.second!]);
 }, 30_000);
 
 // Card ux-stable-threads-links: --relink-saved repairs cards of channels deleted earlier (the live backfill of 38 cards):
