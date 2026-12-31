@@ -1206,11 +1206,12 @@ def queued_risk_gate(r, cards, *, deps):
             return "gate check failed (card not in items.json)"  # fail closed: an unreadable items.json lists no card
         text = open(r.get("task") or "", encoding="utf-8", errors="replace").read(200_000) if r.get("task") else ""
         ag = _call(deps, "autogrind_mod", autogrind_mod)
-        gate = ag.queue_gate(c, text, deps.card_stack(c), by_id)  # the card's own stack, like autogrind
+        row_need = r.get("rigNeed") if ag.mc_gates.card_needs_desktop({"rigNeed": r.get("rigNeed")}) else None
+        seen = {**c, "rigNeed": "; ".join(str(x) for x in (row_need, c.get("rigNeed")) if x and x != ag.mc_boat.DESKTOP_GUESS)} if row_need else c  # the risk rules read it
+        gate = ag.queue_gate(seen, text, deps.card_stack(c), by_id)  # the card's own stack, like autogrind
         # Card autogrind-desktop-job-sandbox: a hand-off starts in the job sandbox, unless it was queued with --isolate off.
-        if not gate and str(r.get("isolate") or "").lower() != "off" and (
-                ag.mc_gates.card_needs_desktop(c, text) or ag.mc_gates.card_needs_desktop({"rigNeed": r.get("rigNeed")})):
-            return "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+        if not gate and str(r.get("isolate") or "").lower() != "off" and ag.mc_gates.card_needs_beyond_relay(seen, text):
+            return f"{ag.mc_gates.BEYOND_RELAY_HOLD} (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
         return gate
     except Exception as e:
         return f"gate check failed ({type(e).__name__}: {str(e)[:80]})"
@@ -1227,10 +1228,15 @@ def row_desktop_need(r, card, *, deps):
         except OSError:
             return ""
     gates, card = _call(deps, "autogrind_mod", autogrind_mod).mc_gates, card or {}
-    if gates.card_needs_desktop(card, text(gates.task_file(card, os.path.dirname(deps.ITEMS)))):
-        return None
-    named = [t for t in mc_boat.declared_rig_needs({"rigNeed": r.get("rigNeed")}, text(r.get("task"))) if gates.card_needs_desktop({"rigNeed": t})]
-    return "; ".join(x for x in (*named[:1], str(card.get("rigNeed") or "")) if x) if named else None
+    own = text(gates.task_file(card, os.path.dirname(deps.ITEMS)))
+    needs = mc_boat.declared_rig_needs({"rigNeed": r.get("rigNeed")}, text(r.get("task")))
+    # First what no sandbox reaches: a card that names only the signed-in Chrome does not hold for a desktop need of the row.
+    for wants in (gates.card_needs_beyond_relay, gates.card_needs_desktop):
+        if wants(card, own):
+            return None
+        if named := next((t for t in needs if wants({"rigNeed": t})), None):
+            return "; ".join(x for x in (named, str(card.get("rigNeed") or "")) if x and x != mc_boat.DESKTOP_GUESS)
+    return None
 
 def queued_boat_only_wait(r, by_id, start_model=None, *, deps):
     """Card boat-only-guard-and-watchdog: why a boat-only queue entry (row boatOnly, or card boatOnly 1) must wait

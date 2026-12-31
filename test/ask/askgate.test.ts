@@ -726,3 +726,190 @@ describe("ordered steps after a time clause stay text", () => {
     }
   });
 });
+
+// Card askgate-steps-after-choice-false-question: the steps that follow one choice became 'If you choose "Merge and
+// deploy": which one?', and the auto-decider answered it while the real menu was open.
+describe("steps under a condition on one choice stay text", () => {
+  const STEPS = [
+    "1. Merge MR 413 with sha df878edc through the GitLab API.",
+    "2. Wait for the main pipeline.",
+    "3. Queue `restart-when-idle.sh` with the merge SHA.",
+    "4. Check the next OSS sync, then write the done receipt.",
+  ].join("\n");
+  const REPORTED = `MR 413 is ready: pipeline 3976 is green, the review is approved and there are no conflicts.\n\nIf you choose "Merge and deploy":\n${STEPS}`;
+  // The posted Discord reply (2026-12-30), shortened, with neutral ids: it also sends the owner to its open menu.
+  const MENU = "https://discord.com/channels/1/2/3";
+  const POSTED = [
+    `🚨⚠️ **Choose an option in the [merge question for MR 413](${MENU}).** I recommend "Merge and deploy". I need your answer because this counts as a harness change.`,
+    "",
+    "**MR 413 is ready to merge, but it is not merged or deployed yet:**",
+    "- 👀 **Review:** approved after three rounds, with no open findings.",
+    "",
+    '**If you choose "Merge and deploy":**',
+    "1. I merge MR 413.",
+    "2. I wait about 35 minutes for the main pipeline.",
+    "3. The Discord bot restarts once, when it is idle.",
+    "4. I check the next export.",
+    "",
+    `Next: tap **1️⃣ Merge and deploy** in the [merge question](${MENU}).`,
+  ].join("\n");
+
+  test("the reported reply gets no menu", () => {
+    for (const reply of [POSTED, REPORTED]) {
+      expect(gateOwnerQuestion(reply + TAIL).kind).toBe("none");
+      expect(withOwnerMenu(reply).text).toBe(reply);
+    }
+  });
+  test("each sentence that sends the owner to the open menu is enough", () => {
+    const step = "I need your answer because this counts as a harness change.";
+    expect(gateOwnerQuestion(step).kind).toBe("bounce");
+    for (const s of [
+      `Choose an option in the [merge question for MR 413](${MENU}).`,
+      `Next: tap **1️⃣ Merge and deploy** in the [merge question](<${MENU}>).`,
+      `Please answer on [this menu](${MENU}).`,
+    ])
+      expect([s, gateOwnerQuestion(`${s} ${step}`).kind]).toEqual([s, "none"]);
+  });
+  test("a word about an old answer in a linked menu never hides the next question", () => {
+    for (const [reply, kind] of [
+      [`I got your answer in the [merge question](${MENU}): merge. MR 413 is merged. Do you want me to deploy it to production now?`, "menu"],
+      [`Based on your answer in the [database question](${MENU}), the store now uses SQLite.\n\nWhich backup plan do you want?\n1. Daily\n2. Weekly`, "menu"],
+      [`I saved your answer in the [question log](${MENU}).\n\nI need your approval to drop the old table.`, "bounce"],
+      [`You do not need to answer in the [old question](${MENU}). Should I close MR 413?`, "menu"],
+      [`Fixed: a tap on the [menu button](${MENU}) now works. Should I deploy it?`, "menu"],
+    ] as const)
+      expect([reply, gateOwnerQuestion(reply).kind]).toEqual([reply, kind]);
+  });
+  test('"Pick 1 or 2." after the list keeps it a choice', () => {
+    for (const ask of ["Pick 1 or 2.", "Reply with 1 or 2.", "Reply **1** or **2**."]) {
+      const g = gateOwnerQuestion(`If you choose "Deploy":\n1. Canary first\n2. Full rollout\n\n${ask}`);
+      expect([ask, g.kind === "menu" && g.options]).toEqual([ask, ["Canary first", "Full rollout", OTHER_OPTION]]);
+    }
+  });
+  test("numbers after the steps that mean something else leave them steps", () => {
+    const two = menuOf(`What should I do with MR 413?\n1. Merge\n2. Wait\n\nIf you choose "Merge":\n${STEPS}\n\nReply with 1 or 2.`);
+    expect(two.g.options).toEqual(["Merge", "Wait", OTHER_OPTION]);
+    const yes = menuOf(`Do you want me to merge MR 413?\n\nIf you choose "Merge":\n${STEPS}\n\nThe reply tests pass 12/12.`);
+    expect(yes.g.question).toBe("Do you want me to merge MR 413?");
+    expect(gateOwnerQuestion(`If you choose "Merge":\n${STEPS}\n\nI will pick this up again in 1 or 2 hours.`).kind).toBe("none");
+  });
+
+  test("a long line of repeated conditions is read fast", () => {
+    const t0 = performance.now();
+    gateOwnerQuestion(`${'if you "" '.repeat(800)}.\n1. One\n2. Two`);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  test("a link that is no open menu never hides the ask", () => {
+    const step = "I need your answer because this counts as a harness change.";
+    for (const s of [
+      `Choose a plan in the [report](${MENU}).`,
+      "Choose an option in the [merge question](https://example.com/q).",
+      "Choose an option in the [merge question](https://discord.com/channels/1/2).",
+      `You did not answer in the [old question](${MENU}).`,
+      `I chose the default. The details are in the [question log](${MENU}).`,
+    ])
+      expect([s, gateOwnerQuestion(`${s} ${step}`).kind]).toEqual([s, "bounce"]);
+  });
+  test("other condition leads get no menu", () => {
+    for (const lead of [
+      "If you choose **Merge and deploy**:",
+      '**If you choose "Merge and deploy":**',
+      "If you choose “Merge or wait”:",
+      "If you pick option 2:",
+      "If you select that:",
+      "If you approve:",
+      'CI is green. If you choose "Merge":',
+      'If you choose "Merge", I will:',
+      "If you choose Merge, I'll do the following:",
+      'If you choose "Merge and deploy", these steps follow:',
+      'If you choose "Merge and deploy", I will then:',
+      'If you choose "Merge", then:',
+      'If you choose "Merge", it will:',
+      'If you choose "Merge", next steps:',
+      'If you choose "Merge", the job does this:',
+      'If you choose "Merge" below:',
+      "If you choose A:",
+      "If you choose **A**, I will:",
+      'If you choose "Merge", we will:',
+      "If you choose Merge (recommended):",
+      '✅ If you choose "Merge":',
+      'Next, if you choose "Merge":',
+    ])
+      expect([lead, gateOwnerQuestion(`${lead}\n\n${STEPS}`).kind]).toEqual([lead, "none"]);
+  });
+  test("steps for each of two choices get no menu", () => {
+    expect(gateOwnerQuestion(`If you choose "Merge":\n${STEPS}\n\nIf you choose "Wait":\n1. Leave the MR open\n2. Ask again on Monday`).kind).toBe("none");
+  });
+  test("the real choice list keeps its menu, without the steps", () => {
+    const { g } = menuOf(`What should I do with MR 413?\n1. Merge and deploy\n2. Wait\n\nIf you choose "Merge and deploy":\n${STEPS}`);
+    expect(g.options).toEqual(["Merge and deploy", "Wait", OTHER_OPTION]);
+  });
+  test("choices above the steps keep their menu under a title or a bare cue", () => {
+    for (const [lead, question] of [
+      ["**Which option do you want?**", "Which option do you want?"],
+      ["## What should I do with MR 413?", "What should I do with MR 413?"],
+      ["Options:", "Options: which one?"],
+      ["There are two options:", "There are two options: which one?"],
+      ["**Options**", "Options: which one?"],
+      ["## Your decision", "Your decision: which one?"],
+    ]) {
+      const { g } = menuOf(`MR 413 is ready.\n\n${lead}\n1. Merge and deploy\n2. Wait\n\nIf you choose "Merge and deploy":\n${STEPS}`);
+      expect(g.question).toBe(question!);
+      expect(g.options).toEqual(["Merge and deploy", "Wait", OTHER_OPTION]);
+      expect(menuOf(`Is it safe? The tests pass.\n\n${lead}\n1. Merge and deploy\n2. Wait\n\nIf you choose "Merge and deploy":\n${STEPS}`).g.question).toBe(question!);
+      // The same below the steps.
+      const below = menuOf(`If you choose "Merge and deploy":\n${STEPS}\n\n${lead}\n1. Merge and deploy\n2. Wait`).g;
+      expect([below.question, ...below.options]).toEqual([question!, "Merge and deploy", "Wait", OTHER_OPTION]);
+    }
+  });
+  test("a report section above the steps never replaces the real ask", () => {
+    const approve = "Please approve the deploy of MR 413.";
+    for (const status of ["**Is it safe to deploy?**\nAll tests pass.", "## Decision\n- Keep Postgres\n- Drop the cache", "**Options**\n- Keep Postgres\n- Drop the cache"])
+      expect(gateOwnerQuestion(`${status}\n\n${approve}\n\nIf you approve:\n${STEPS}`)).toEqual({ kind: "bounce", question: approve, why: "owner steps" });
+    for (const side of ["Will the restart lose messages? The queue is saved on disk.", "Which file holds the queue? It is queue.json."])
+      for (const text of [`${side}\n\n${approve}\n\nIf you approve:\n${STEPS}`, `${side}\n\nIf you approve:\n${STEPS}\n\n${approve}`])
+        expect(gateOwnerQuestion(text)).toEqual({ kind: "bounce", question: approve, why: "owner steps" });
+    expect(menuOf(`What should I do with MR 413?\n1. Merge\n2. Wait\n\n**Which files changed?**\n- a.ts\n- b.ts\n\nIf you approve:\n${STEPS}`).g.options).toEqual(["Merge", "Wait", OTHER_OPTION]);
+    expect(menuOf(`The config now has two options:\n- fast\n- safe\n\nTests are green.\n\nDo you want me to merge MR 413?\n\nIf you approve:\n${STEPS}`).g.question).toBe("Do you want me to merge MR 413?");
+  });
+  test("a status title above the steps asks nothing", () => {
+    for (const status of ["Which file holds the queue? It is queue.json.", "**Which files changed?**\n- a.ts\n- b.ts", "## Decision\n- Keep Postgres\n- Drop the cache", "**Options considered**\n- Redis\n- SQLite"])
+      expect(gateOwnerQuestion(`${status}\n\nIf you choose "Merge and deploy":\n${STEPS}`).kind).toBe("none");
+    expect(gateOwnerQuestion(`**What changed?**\n- The cache is faster\n- The log is shorter\n\n## Status\n- Pipeline green\n- Review approved\n\nIf you choose "Merge":\n${STEPS}`).kind).toBe("none");
+  });
+  test("an open question above or below the steps keeps its own menu", () => {
+    for (const text of [
+      `Do you want me to merge MR 413?\n\nThe review is approved.\n\nIf you choose "Merge":\n${STEPS}`,
+      `If you approve:\n${STEPS}\n\nDo you want me to merge MR 413?`,
+      `Do you want me to merge MR 413?\n\nIs this a regression? No, it is old.\n\nIf you choose "Merge":\n${STEPS}`,
+      `Do you want me to merge MR 413?\n\nWhat changed for you? The cache is faster.\n\nIf you choose "Merge":\n${STEPS}`,
+      `Do you want me to merge MR 413?\n\nIf you choose "Merge":\n${STEPS}\n\nIs it safe? Yes, the tests pass.`,
+      `Do you want me to merge MR 413?\n\nIf you choose "Merge":\n${STEPS}\n\nWhat happens to your data? It stays.`,
+      `If you choose "Merge":\n${STEPS}\n\nDo you want me to merge MR 413?\n\nWill the restart lose messages? The queue is saved on disk.`,
+      `If you choose "Merge":\n${STEPS}\n\nDo you want me to merge MR 413?\n\nWhich file holds the queue? It is queue.json.`,
+      `MR ready.\n\n**Do you want me to merge MR 413?**\n\nIf you choose "Merge":\n${STEPS}`,
+      `## Do you want me to merge MR 413?\n\nIf you choose "Merge":\n${STEPS}`,
+      `If you choose "Merge":\n${STEPS}\nThe default is to wait.\nDo you want me to merge MR 413?\n\na.\n\nb.\n\nc.\n\nd.\n\ne.`,
+    ]) {
+      const { g } = menuOf(text);
+      expect(g.question).toBe("Do you want me to merge MR 413?");
+      expect(g.options).toEqual([YES_OPTION, NO_OPTION, OTHER_OPTION]);
+    }
+    for (const text of [
+      `Should I merge or wait? I recommend merging.\n\nIf you choose "Merge":\n${STEPS}`,
+      `If you choose "Merge":\n${STEPS}\n\nShould I merge or wait?`,
+    ])
+      expect(gateOwnerQuestion(text)).toEqual({ kind: "bounce", question: "Should I merge or wait?", why: "open question" });
+    expect(gateOwnerQuestion(`Waiting for your decision.\n\nIf you choose "Merge":\n${STEPS}`).kind).toBe("bounce");
+  });
+  test("real choices keep their menu", () => {
+    for (const lead of ["If you want to ship, pick one:", "If you choose one of these:", "If you pick any of these:", "If you choose one:", "If you choose:", "If you pick just one:", "If you pick the one you want:", "If you pick 1 of these:", "If you pick a time:", "If you choose below:", "If you pick the option you want:", "If you pick your preferred option:", "If you pick two of these:", "If you pick the best one:", "If you pick the right option:", "If you pick the following:", "If you choose option:", "If you pick another option:", "If you choose something else:", "If you pick whichever you like:", "If you choose Deploy you need to pick:", "If you approve, choose either:", "If you choose to ship, I need you to pick:"])
+      expect([lead, ...menuOf(`${lead}\n1. Ship today\n2. Wait until Monday`).g.options.slice(0, 2)]).toEqual([lead, "Ship today", "Wait until Monday"]);
+    expect(menuOf("If you choose to deploy:\nA) Canary first\nB) Full rollout").g.options).toContain("Canary first");
+    expect(menuOf("If you choose to deploy:\n- A) Canary first\n- B) Full rollout").g.options).toHaveLength(3);
+    for (const [a, b] of [["- **Option A** - ", "- **Option B** - "], ["- Option A — ", "- Option B — "], ["- Option A (recommended): ", "- Option B: "], ["- **A**: ", "- **B**: "], ["1. **Option A**: ", "2. **Option B**: "], ["- ", "- "]])
+      expect(menuOf(`If you choose to deploy:\n${a}Canary first\n${b}Full rollout`).g.options).toHaveLength(3);
+    expect(menuOf("After you approve:\na. I merge\nb. I deploy\n\nShould I start?").g.options).toEqual([YES_OPTION, NO_OPTION, OTHER_OPTION]);
+  });
+});

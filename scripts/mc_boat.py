@@ -246,7 +246,8 @@ _ACTIVE_GH_CI_STATES = frozenset({"ready", "ci-pending", "ci-failing"})
 # Card boat-override-guard (owner 2026-11-27): Boat first. A rig override (`--boat off`, card host=rig/boat=off, task
 # `Host: rig`) counts only when it names a rig need from the AGENTS.md list; a bare override logs a warning and the
 # job routes to Boat. "Boat fallback" covers the rig-as-fallback cases (Boat lanes full, a Boat sandbox limitation).
-# Card autogrind-desktop-job-sandbox: the ways a job names the owner's signed-in Chrome or the browser relay to it.
+# Card autogrind-desktop-job-sandbox: the ways a job names the owner's signed-in Chrome or the browser relay to it. Boat and
+# the Mac have neither.
 SIGNED_IN_CHROME = (
     r"\b(?:signed|logged)[- ]?in(?:to)?\b(?:\s+[\w'’-]+){0,3}?\s+(?:chrome|browser)\b"
     r"|\b(?:chrome|browser)\b(?:\s+[\w'’-]+){0,3}?\s+\(?(?:signed|logged)[- ]?in(?:to)?\b"
@@ -350,14 +351,38 @@ _NO_DESKTOP_RE = re.compile(
     re.I)
 
 
-def hidden_desktop_need(card: dict | None, task_text: str = "") -> str | None:
+# Card sandbox-relay-hold-release: a sandboxed job drives the tabs of the signed-in Chrome through the browser relay
+# (mc_relay_forwarder). "rig desktop: the owner's signed-in Chrome" only says where that Chrome runs. The words count as a place
+# only when a phrase for Chrome follows them directly: "desktop: run the Omacut app" is a need for the desktop.
+_CHROME_NEXT = (r"(?=(?:(?:the|his|owner['’]s|rig|google|live)\s+){0,4}(?:(?:signed|logged)[- ]?in\s+(?:[\w'’-]+\s+){0,5}?)?(?:chrome|browser)\b)")
+_CHROME_PLACE_RE = re.compile(
+    r"(?:^\W*|[,;(]\s*)(?:the\s+)?(?:live\s+)?(?:(?:omarchy-)?rig\s+)?desktop\s*[:(]\s*" + _CHROME_NEXT +
+    r"|\bdesktop['’]s\s+" + _CHROME_NEXT + r"|(?<=chrome)\s+on\s+the\s+(?:rig\s+)?desktop\b(?!['’])", re.I)
+# The rest of Chrome stays out of reach: JEV, the DevTools port, browser pages and extensions, a visible window, its process
+# and files, and the relay itself.
+_BEYOND_RELAY_RE = re.compile(
+    r"\bjev\b|\b(?:non[- ]headless|headed|headful)\b|\bdevtools\b|\bremote[- ]debugging\b|\bchrome://|(?<!relay )\bextensions?\b|\bside ?panel\b"
+    r"|\bload unpacked\b|\bfile (?:picker|chooser)\b|\b1password\b|\bpasskeys?\b|\bclipboard\b|\bkeyboard\b|\bmouse\b|\bwindow focus\b"
+    r"|\bscreen[- ]?(?:record\w*|cast\w*|capture\w*)\b|\b(?:audio|pipewire|microphone)\b|\b(?:restart|relaunch|reopen)\w*|\brelay\.service\b"
+    r"|\bvisible\b\W*(?:\w+\W+)?window\b|\b(?:ydotool|xdotool|wtype|grim)\b|\.config/(?:google-chrome|chromium)\b(?!-headless)"
+    r"|\b(?:install|reload|update|remove|enable|disable)\b[^,;.]{0,40}\bextension\b|\b(?:arrange|move|resize)\b[^,;.]{0,40}\bwindows?\b"
+    r"|\b(?:launch|quit|kill|close|stop)\s+(?:(?:the|his|owner['’]s|signed-in|google)\s+){0,3}chrome\b(?!\s+tabs?\b)"
+    r"|\b(?:profile|cookie)\s+(?:folder|director(?:y|ies)|dir|files?|db|database|store|jar)\b", re.I)
+
+
+def hidden_desktop_need(card: dict | None, task_text: str = "", relay: bool = False) -> str | None:
     """Card autogrind-desktop-job-sandbox: the words with which the job declares a need for the signed-in Chrome, the relay or
-    the desktop, which no job sandbox reaches, else None. Only declared needs count, no guess of `mc add` (DESKTOP_GUESS)."""
+    the desktop, else None. Only declared needs count, no guess of `mc add` (DESKTOP_GUESS).
+    `relay`: leave out a need that the browser relay covers, so the rest is what no job sandbox reaches."""
     for text in declared_rig_needs(card, task_text):
         if text == DESKTOP_GUESS:
             continue
         text = _cut_no_need(text)
-        m = _SIGNED_IN_CHROME_RE.search(text) or _HIDDEN_DESKTOP_RE.search(text)
+        m = _SIGNED_IN_CHROME_RE.search(text)
+        if m and relay:
+            text = _CHROME_PLACE_RE.sub(" ", text)
+            m = _BEYOND_RELAY_RE.search(text)
+        m = m or _HIDDEN_DESKTOP_RE.search(text)
         if m:
             return m.group(0)
     return None
@@ -2065,6 +2090,10 @@ def local_only_reasons(
             yield "need", f"card host={hname} (rig need: {need})"
         if warnings is not None:
             warnings.append(f"card host={hname} names no rig need")
+    # Card sandbox-relay-hold-release: a rigNeed alone (no host, no boat=off) does not hold, and an explicit Boat env passes the
+    # task header by. Boat has no way to this Chrome, so both count here.
+    if hidden_desktop_need({"rigNeed": c.get("rigNeed")}, task_text):
+        yield "need", "signed-in Chrome or desktop (rig need: desktop)"
     # Card boat-skip-bootgate-upstream: bootGate cards wait for an omarchy-rig reboot and verify rig state locally.
     bg = c.get("bootGate")
     if bg is not False and str(bg or "").strip():
@@ -2452,7 +2481,10 @@ def routing_counts(lines, since: str = "") -> dict:
 
 def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | None]:
     """Card boat-override-guard: return (mode to use, warning or None). `--boat off` keeps `off` only when
-    `rig_need` names a rig need (RIG_NEEDS); otherwise the spawn routes as `auto` and a warning is returned."""
+    `rig_need` names a rig need (RIG_NEEDS); otherwise the spawn routes as `auto` and a warning is returned.
+    A need for the signed-in Chrome or the desktop gives `off` for each mode: Boat has neither."""
+    if hidden_desktop_need({"rigNeed": rig_need}):
+        return "off", None
     m = (mode or "").strip()
     if m and m.lower() != "off":
         return m, None

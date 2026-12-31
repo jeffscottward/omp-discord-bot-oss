@@ -542,22 +542,46 @@ for text in ("", TASK + "\n## Context (card note)\nIt misses a park answer.\n"):
 check("the field moves a card with Repo: none", AG.resolve_run_cwd(
     {**stopped, "repo": "acme/other-tool"}, TASK + "Repo: none (rig files only)\n", "infra"), (OTHER, "card"))
 
-# Card autogrind-desktop-job-sandbox: no job sandbox reaches the signed-in Chrome, the relay or the desktop session.
-DESKTOP_WHY = "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+# Card autogrind-desktop-job-sandbox: no job sandbox reaches the desktop session. Card sandbox-relay-hold-release: it reaches the
+# tabs of the signed-in Chrome through the browser relay, so a job that needs only these starts, on the rig.
+DESKTOP_WHY = "needs the desktop, or more of the signed-in Chrome than its tabs, or pays, deletes or uses a login there (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
 CHROME = "rig desktop: the owner's signed-in Chrome on omarchy-rig"
+DESKTOP = f"{CHROME}, drive-screen"
 for need in (CHROME, "signed-in Google Chrome on the rig", "rig Chrome Instagram session, GPU ASR", "OMP Browser Relay",
-             "rig desktop: the signed-in REsimpli session is in Chrome on the rig", "GPU, desktop, rig files",
-             "live desktop, Chrome, files in home", "desktop: drive-screen + rig Chrome (Gmail)", "hyprctl monitors check",
+             "rig desktop: the signed-in REsimpli session is in Chrome on the rig",
              "headless checks, then the owner's signed-in Chrome", "not headless but the signed-in Chrome",
              "no Boat - the owner's signed-in Chrome", "no Boat and signed-in Chrome", "the owner's signed-in Chrome, headless checks",
-             "the site has no API and the job drives the signed-in Chrome", "the owner's signed-in Chrome so a password is not needed",
-             "Boat has no access to the owner's signed-in Chrome", "the sandbox has no desktop session", "Boat does not have the signed-in Chrome", "nothing works without the signed-in Chrome",
+             "the site has no API and the job drives the signed-in Chrome",
+             "Boat has no access to the owner's signed-in Chrome", "Boat does not have the signed-in Chrome", "nothing works without the signed-in Chrome",
              "not on Boat as the signed-in Chrome is on the rig", "fails without the signed-in Chrome", "headless with owner's Chrome",
-             "the signed-in Google Chrome, headless", "live desktop screenshot", "the desktop screenshot tool grim",
-             "desktop", "drive-screen", "cannot run without the signed-in Chrome", "does not work without the owner's Chrome",
-             "no Boat because it needs the signed-in Chrome", "non-headless Chrome on the rig", "Chrome (signed in as the owner)",
-             "Chrome signed into Instagram", "the browser-relay", "rig browser with his login", "Hyprland-only check",
-             "rig desktop\u2019s signed-in Chrome", "headless Chrome and the owner's signed-in Chrome"):
+             "the signed-in Google Chrome, headless", "cannot run without the signed-in Chrome", "does not work without the owner's Chrome",
+             "no Boat because it needs the signed-in Chrome", "Chrome (signed in as the owner)",
+             "Chrome signed into Instagram", "the browser-relay", "rig browser with his login",
+             "rig desktop\u2019s signed-in Chrome", "headless Chrome and the owner's signed-in Chrome",
+             "the owner's signed-in Chrome, no desktop", "browser relay, not JEV", "close the Chrome tabs in the signed-in Chrome",
+             "rig files; rig desktop: the owner's signed-in Chrome", "the owner's signed-in Chrome on the rig desktop",
+             "rig desktop (the owner's signed-in Chrome)", "omarchy-rig desktop: signed-in Chrome",
+             "signed-in Chrome through the browser relay extension",
+             "the signed-in Chrome; test profile in ~/.config/google-chrome-headless", "the owner must be signed in: owner's signed-in Chrome",
+             "signed-in Chrome because the site needs a sign-in", "signed-in Chrome, pick up the paused subscription page"):
+    dc = card("rn-relay", "Check the invoice page", "Read the date", rigNeed=need)
+    check(f"relay need {need!r}: starts", skip(dc), None)
+    check(f"relay need {need!r}: no isolate-off", mc_gates.card_needs_isolate_off(dc), False)
+    check(f"relay need {need!r}: a menu still names it", bool(mc_gates.card_needs_desktop(dc)), True)
+    check(f"relay need {need!r}: stays on the rig", mc_boat.explain_boat_route("auto", None, card=dc, task_text="", **KW)[0], None)
+check("the same card without a need goes to Boat", mc_boat.explain_boat_route("auto", None, card=card("rn-none", "Check the invoice page", "Read the date"), task_text="", **KW)[0], "omp-public")
+for need in ("GPU, desktop, rig files", "live desktop, Chrome, files in home", "desktop: drive-screen + rig Chrome (Gmail)", "hyprctl monitors check",
+             "the sandbox has no desktop session", "live desktop screenshot", "the desktop screenshot tool grim",
+             "desktop", "drive-screen", "non-headless Chrome on the rig", "Hyprland-only check",
+             DESKTOP, "browser relay and the desktop session", "the signed-in Chrome through JEV", "the owner's Chrome, DevTools port",
+             "chrome://extensions in the signed-in Chrome", "load unpacked extension in the signed-in Chrome", "restart the browser relay",
+             "signed-in Chrome, file picker", "signed-in Chrome with audio", "browser relay; kill Chrome on the rig",
+             "the signed-in Chrome, visible (not headless) window", "the signed-in Chrome, ~/.config/google-chrome/Default/Cookies",
+             "relaunch the signed-in Chrome", "the signed-in Chrome and ydotool", "the signed-in Chrome, grim screenshot of the window",
+             "desktop (grim); the signed-in Chrome", "install the browser relay extension in the signed-in Chrome",
+             "rig desktop (arrange the windows of the signed-in Chrome)", "desktop: run the Omacut app",
+             "the owner's signed-in Chrome; desktop: run the Omacut app", "desktop: run the Omacut app; the owner's signed-in Chrome",
+             "the signed-in Chrome and the desktop's file manager", "desktop: drag a file from Files into the signed-in Chrome"):
     dc = card("rn-desk", "Check the invoice page", "Read the date", rigNeed=need)
     check(f"desktop need {need!r}: held", skip(dc), DESKTOP_WHY)
     check(f"desktop need {need!r}: isolate-off", mc_gates.card_needs_isolate_off(dc), True)
@@ -569,38 +593,119 @@ for need in ("headless Chrome on the rig", "rig files: ~/.local/share/omp-integr
              "headless Chrome, desktop 1440 and phone 390 screenshots", "desktop & mobile screenshots", "Docker Desktop config",
              "rig files: ~/.local/share/applications/x.desktop", "desktop session, core dumps", "GPU", "the desktop-medic service log"):
     check(f"need {need!r}: not held", mc_gates.card_needs_desktop({"rigNeed": need}), None)
-for field, val in (("host", f"rig ({CHROME})"), ("boat", f"off ({CHROME})")):
+for field, val in (("host", f"rig ({DESKTOP})"), ("boat", f"off ({DESKTOP})")):
     check(f"desktop need in the field {field}: held", skip(card("f-desk", "Check the invoice page", **{field: val})), DESKTOP_WHY)
 plain = card("h-desk", "Check the invoice page", "Read the date")
 started = time.monotonic()
-for bad in ("a-" * 50_000, "no " * 30_000, "chrome " * 15_000, "headless " * 12_000, "not a " * 17_000, "desktop " * 12_000, "signed in " * 10_000):
-    mc_gates.card_needs_desktop({"rigNeed": bad})
+for bad in ("a-" * 50_000, "no " * 30_000, "chrome " * 15_000, "headless " * 12_000, "not a " * 17_000, "desktop " * 12_000, "signed in " * 10_000,
+            "," * 100_000, "; " * 50_000, "(" * 100_000, ",(" * 50_000, "visible " * 12_000, "no " * 30_000 + "pay", "1" * 100_000, "1," * 50_000, "order " * 16_000, "add x " * 16_000, " " * 100_000, "\n" * 100_000, "settle " * 14_000, "desktop (" * 11_000, "install " * 12_000,
+            "<!-- mc:limits " * 7_000, "; desktop: " * 10_000, "desktop: signed in " * 6_000, "use a " * 17_000, "no make the " * 9_000, "upgrade x " * 10_000, "no pay " * 14_000, "no " + "x " * 50_000):
+    mc_gates.card_needs_beyond_relay({"rigNeed": bad})
+    mc_gates.card_needs_beyond_relay({"rigNeed": "signed-in chrome " + bad})
     mc_boat.named_rig_need(bad)
 check("100 KB of text costs under 10 s in total", time.monotonic() - started < 10, True)
 check("a guess of mc add keeps the job on the rig", mc_boat.named_rig_need(mc_boat.DESKTOP_GUESS), "desktop")
 queued = {"id": "q1", "card": "h-desk", "handoff": "x", "label": "x", "cwd": TMP, "task": ""}
 for row, want in (({}, True), ({"isolate": "autogrind"}, True), ({"isolate": "off"}, False), ({"rigNeed": "GPU"}, True)):
-    gate = AG.SP.queued_risk_gate({**queued, **row}, [{**plain, "rigNeed": CHROME}])
-    check(f"queued hand-off {row}: held", (gate or "").startswith("needs the signed-in Chrome"), want)
+    gate = AG.SP.queued_risk_gate({**queued, **row}, [{**plain, "rigNeed": DESKTOP}])
+    check(f"queued hand-off {row}: held", (gate or "").startswith("needs the desktop"), want)
 check("queued hand-off without the need: starts", AG.SP.queued_risk_gate({**queued, "rigNeed": "GPU"}, [plain]), None)
 check("queued hand-off with the need on its row: held",
-      (AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [plain]) or "").startswith("needs the signed-in Chrome"), True)
-check("desktop need in the task header only: held", skip(plain, f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n"), DESKTOP_WHY)
+      (AG.SP.queued_risk_gate({**queued, "rigNeed": DESKTOP}, [plain]) or "").startswith("needs the desktop"), True)
+check("desktop need in the task header only: held", skip(plain, f"# Task: x\nFlow: short\nHost: rig ({DESKTOP})\n"), DESKTOP_WHY)
 check("autogrind brief with the header after the divider: held",
-      skip(plain, f"# Auto-started: x\nFlow: short\n\n---\n# Task: x\nHost: rig ({CHROME})\n"), DESKTOP_WHY)
+      skip(plain, f"# Auto-started: x\nFlow: short\n\n---\n# Task: x\nHost: rig ({DESKTOP})\n"), DESKTOP_WHY)
 check("Desktop Medic header: starts", skip(plain, "# Task: x\nFlow: short\nHost: rig (desktop session, core dumps)\n"), None)
 check("free text is no declared need", skip(card("t-desk", "Tell jobs about the signed-in Chrome", "It hides the desktop"),
                                             "# Task: x\nHost: rig\n\n1. Read about the signed-in Chrome.\n"), None)
-check("Mac need is named first", (skip(card("m-desk", "Check the invoice page", "Read the date", rigNeed="ssh to omarchy-mac; " + CHROME)) or "").startswith("needs ssh to the Mac"), True)
-check("an owner gate is named first", "secrets" in (skip(card("s-desk", "Check the invoice page", risk="secrets", rigNeed=CHROME)) or ""), True)
+check("relay need in the header only: starts", skip(plain, f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n"), None)
+check("relay need in the header only: stays on the rig", mc_boat.explain_boat_route("auto", None, card=plain, task_text=f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n", **KW)[0], None)
+check("relay need with host rig: stays on the rig", mc_boat.explain_boat_route("auto", None, card={**plain, "host": "rig", "rigNeed": CHROME}, task_text="", **KW)[0], None)
+check("relay need in the header only, explicit Boat env: stays on the rig", mc_boat.explain_boat_route("omp-public", None, card={**plain, "boat": "omp-public"}, task_text=f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n", **KW)[0], None)
+for mode in ("auto", "omp-public", "", "off"):
+    check(f"mc-spawn --boat {mode!r} --rig-need with the relay need: off", mc_boat.guard_boat_off(mode, CHROME), ("off", None))
+check("an explicit env with another need keeps its env", mc_boat.guard_boat_off("omp-public", "GPU"), ("omp-public", None))
+for act, gate in (("to place an order at IBKR", "trading"), ("to delete the old account", "destructive"), ("and log in with his password", "secrets")):
+    for field, val in (("rigNeed", f"{CHROME} {act}"), ("host", f"rig ({CHROME} {act})")):
+        if field == "rigNeed":
+            check(f"queued hand-off with it only on the row ({act}): held by its gate", gate in (AG.SP.queued_risk_gate({**queued, "rigNeed": val}, [plain]) or ""), True)
+        check(f"an action only in {field} ({act}): held by its gate", gate in (skip(card("a-relay", "Check the page", "Read the date", **{field: val})) or ""), True)
+check("1Password is more than the tabs", mc_gates.card_needs_beyond_relay({"rigNeed": "the signed-in Chrome and its 1Password"}), "1Password")
+check("a password word in the need goes to the owner", "secrets" in (skip({**plain, "rigNeed": "the owner's signed-in Chrome so a password is not needed"}) or ""), True)
+for act in ("transfer money to his savings account", "pay the invoice with his credit card", "wire $500", "buy a $20/month subscription",
+            "make a payment on the portal", "order a keyboard on Amazon", "book a flight for 300 dollars", "renew the domain",
+            "add $20 of credits", "complete the checkout", "top up the account", "donate on the charity page", "start the paid plan",
+            "order the new keyboard on Amazon", "order toner cartridges on Amazon", "book the hotel room", "upgrade to Pro", "switch to the paid plan",
+            "add credits to the OpenRouter account", "settle the open invoice", "send 2 BTC to the wallet",
+            "sign up for the paid plan", "get the annual plan", "upgrade Slack to Business", "go to checkout", "place a bid on eBay",
+            "charge his Amex"):
+    check(f"payment in the need ({act}): the owner decides", skip({**plain, "rigNeed": f"{CHROME} to {act}"}), DESKTOP_WHY)
+    pc = card("p-relay", f"{act.capitalize()} on the vendor page", "Read the page", rigNeed=CHROME)
+    check(f"payment in the title ({act}): the owner decides", skip(pc), DESKTOP_WHY)
+    check(f"payment in the title ({act}): no start with another approval", mc_start_policy.press_refusal({**pc, "risk": "secrets"}, [])["class"], "isolate-off")
+    check(f"payment in the note ({act}): the owner decides", skip(card("p-relay", "Check the vendor page and read the date on it", f"Then {act}.", rigNeed=CHROME)), DESKTOP_WHY)
+    check(f"payment in the task ({act}): the owner decides", skip(plain, f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n\n1. {act.capitalize()}.\n"), DESKTOP_WHY)
+    check(f"payment, need only on the queue row ({act}): held", AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [{**plain, "n": f"Then {act}."}]), DESKTOP_WHY)
+    check(f"no payment ({act}): starts", skip(card("p-relay", "Check the vendor page and read the date on it", f"Do not {act}.", rigNeed=CHROME)), None)
+    check(f"no Chrome need ({act}): not this hold", skip({k: v for k, v in pc.items() if k != "rigNeed"}) == DESKTOP_WHY, False)
+for text in ("Compare the invoice with the plan page", "Cancel the trial subscription", "Read the balance and the paid plan", "Send the invoice date to the channel",
+             "Check out the branch and update the plan, then test the widget", "Open the page in order to read the plan", "Read the order status and the book list", "Put the tabs in order and read them"):
+    check(f"no payment ({text}): starts", skip(card("p-relay", text, "Read the page", rigNeed=CHROME)), None)
+for note in ("The portal has no API, so pay the invoice in the browser", "The invoice is not paid yet, pay it with the saved card",
+             "Do not change settings, but pay the invoice", "There is no autopay on the site so pay the $40 bill by hand",
+             "Do not wait for the reminder and renew the domain for $12", "Never pay the old invoice; pay the new one", "The portal has no API - pay the invoice in the browser",
+             "The portal has no API (pay the invoice in the browser)", "Do not forget to pay the invoice", "Do not stop until you pay the invoice",
+             "Use the browser, there is no API to pay the invoice", "There is no way to pay the bill by API", "Log in without 2FA to pay the invoice",
+             "Open the portal. There is no API to pay it.", "No payment page works by API so pay it here", "Never pay the old invoice to save time then pay the new one",
+             "Do not pay the old invoice! Pay the new one", "| No payment | Delete the listing |", "Deploy: no\n\nDelete the three old listings.",
+             "Is it paid? No\nPay the invoice", "Do not delete anything except the three expired listings", "Do not pay unless the total is under $50",
+             "Do not buy anything other than the annual plan", "1) Order toner on Amazon", "- [ ] Order toner on Amazon",
+             "<!-- mc:limits v1 -->\nPay the invoice of the owner.\n<!-- /mc:limits -->"):
+    check(f"a denial hides no payment ({note})", skip(card("p-relay", "Check the vendor page and read the date on it", note, rigNeed=CHROME)), DESKTOP_WHY)
+check("a denial in the need hides no payment", skip({**plain, "rigNeed": "the site has no API, so the job pays the invoice in the owner's signed-in Chrome"}), DESKTOP_WHY)
+# A structured card (risk code or research) skips the word rules for secrets and most deletions, so the Chrome hold is its only stop.
+for act in ("Log in with his password", "Type the OTP", "Copy the API key from the page into the env file", "Close the account for good",
+            "Empty the trash", "Permanently erase the messages", "The job deletes the old account", "There is no API to delete the old account"):
+    for risk in ({}, {"risk": "code"}, {"risk": "research"}):
+        for where in ({"rigNeed": f"{CHROME}; {act}"}, {"rigNeed": CHROME, "n": act}):
+            ac = {**card("a-owner", "Check the vendor page and read the date on it", "Read the page"), **risk, **where}
+            check(f"owner act ({act}) {risk} {where}: held", bool(skip(ac)), True)
+            check(f"owner act ({act}) {risk} {where}: no press", bool(mc_start_policy.press_refusal(ac, [])), True)
+for note in ("Do not pay or buy anything", "Never delete a message", "Do not use his password", "Read the login page of the site"):
+    check(f"no owner act ({note}): starts", skip(card("a-none", "Check the vendor page and read the date on it", note, rigNeed=CHROME, risk="code")), None)
+check("orders on a shop page are a payment (on the vertex stack the trading gate holds them first)",
+      skip(card("p-orders", "Place 2 orders on Amazon", "Read the page", stack="infra", rigNeed=CHROME)), DESKTOP_WHY)
+check("the hold text in an old note is no payment", mc_gates.card_needs_beyond_relay({"rigNeed": CHROME, "n": f"held: {DESKTOP_WHY}"}), None)
+for a, b in ((CHROME, "desktop: run the Omacut app"), ("desktop: run the Omacut app", CHROME), (CHROME, ["desktop"])):
+    check(f"queue row {a!r} with card {b!r}: held", (AG.SP.queued_risk_gate({**queued, "rigNeed": a}, [{**plain, "rigNeed": b}]) or ""), DESKTOP_WHY)
+check("queue row with the relay need, card with the guess of mc add: starts",
+      AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [{**plain, "rigNeed": mc_boat.DESKTOP_GUESS}]), None)
+check("a list in the card need is no error", AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [{**plain, "rigNeed": ["GPU"]}]), None)
+bo = card("bo-relay", "Check the invoice page", "Read the date", rigNeed=CHROME, boatOnly=1)
+bctx = {**pctx, "repo": None, "byId": {bo["id"]: bo}, "laneOf": {}, "waits": {}}
+check("boat-only card with the relay need: does not start", AG.pick([bo], bctx, {"vertex": 2, bo["stack"]: 2})[0], [])
+check("boat-only card with the relay need: the wait names the conflict", bctx["waits"].get(bo["id"], ("", ""))[1],
+      "boat-only card needs the rig (signed-in Chrome or desktop); remove boatOnly or change its repo")
+with open(os.path.join(HERE, "..", "config", "autogrind-task-template.md"), encoding="utf-8") as f:
+    check("the words of the task template are no payment", mc_gates.card_needs_beyond_relay({"rigNeed": CHROME}, f.read()), None)
+brief_card = card("b-relay", "Check the invoice page", "Read the date", rigNeed=CHROME)
+with open(AG.write_brief(brief_card, "infra", "t.md", TASK), encoding="utf-8") as f:
+    check("the words of the autogrind brief are no payment", mc_gates.card_needs_beyond_relay(brief_card, f.read()), None)
+check("a guess of mc add without a host is no such need", mc_boat.explain_boat_route("auto", None, card={**plain, "rigNeed": mc_boat.DESKTOP_GUESS}, task_text="", **KW)[0], "omp-public")
+check("the header names the relay, the field the desktop: held", skip({**plain, "rigNeed": "drive-screen"}, f"# Task: x\nFlow: short\nHost: rig ({CHROME})\n"), DESKTOP_WHY)
+check("queued hand-off with only the relay need: starts", AG.SP.queued_risk_gate({**queued, "rigNeed": CHROME}, [{**plain, "rigNeed": CHROME}]), None)
+check("an owner gate still holds a relay need", "secrets" in (skip(card("s-relay", "Check the invoice page", risk="secrets", rigNeed=CHROME)) or ""), True)
+check("Mac need is named first", (skip(card("m-desk", "Check the invoice page", "Read the date", rigNeed="ssh to omarchy-mac; " + DESKTOP)) or "").startswith("needs ssh to the Mac"), True)
+check("an owner gate is named first", "secrets" in (skip(card("s-desk", "Check the invoice page", risk="secrets", rigNeed=DESKTOP)) or ""), True)
 mc_release_store.is_released = lambda card, profile, home=None: True
 try:
     for risk in ("service-deploy", "ingest-install"):
-        rc = card("r-desk", "Check the invoice page", "Read the date", risk=risk, autostart="1", rigNeed=CHROME)
+        rc = card("r-desk", "Check the invoice page", "Read the date", risk=risk, autostart="1", rigNeed=DESKTOP)
         mc_release_store.is_released = _rel
         check(f"unreleased {risk} card: never told --isolate off", "--isolate off" in (skip({**rc, "autostart": ""}) or "--isolate off"), False)
         mc_release_store.is_released = lambda card, profile, home=None: True
         check(f"released {risk} card: no profile reaches it", mc_gates.card_needs_isolate_off(rc), True)
+        check(f"released {risk} card with only the relay need: starts", skip({**rc, "rigNeed": CHROME}), None)
         check(f"{risk}: never told --isolate off", "--isolate off" in (skip(rc) or "--isolate off"), False)
 finally:
     mc_release_store.is_released = _rel

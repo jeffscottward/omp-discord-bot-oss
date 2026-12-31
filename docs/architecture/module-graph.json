@@ -173,6 +173,10 @@
       "lines": 589
     },
     {
+      "path": "src/ask/askgate.ts",
+      "lines": 586
+    },
+    {
       "path": "src/ask/decider.ts",
       "lines": 586
     },
@@ -197,10 +201,6 @@
       "lines": 538
     },
     {
-      "path": "src/ask/askgate.ts",
-      "lines": 523
-    },
-    {
       "path": "src/ops/ownerntfy.ts",
       "lines": 503
     },
@@ -216,7 +216,7 @@
     },
     "src/ask": {
       "modules": 27,
-      "lines": 8550
+      "lines": 8613
     },
     "src/board": {
       "modules": 27,
@@ -572,7 +572,7 @@
     {
       "path": "src/ask/askgate.ts",
       "cluster": "src/ask",
-      "lines": 523,
+      "lines": 586,
       "imports": [
         "src/ask/ask.ts"
       ],
@@ -7865,7 +7865,7 @@
       "kit/bin"
     ],
     "moduleCount": 97,
-    "totalLines": 83190,
+    "totalLines": 83284,
     "edgeCount": 275,
     "topLevelEdgeCount": 204,
     "lazyEdgeCount": 71,
@@ -7898,7 +7898,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 6003
+        "lines": 6035
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7933,12 +7933,12 @@
         "lines": 2104
       },
       {
-        "path": "scripts/mc-unblock",
-        "lines": 1943
+        "path": "scripts/mc_gates.py",
+        "lines": 1948
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 1902
+        "path": "scripts/mc-unblock",
+        "lines": 1943
       },
       {
         "path": "scripts/mc_autogrind_text.py",
@@ -7958,14 +7958,14 @@
       },
       {
         "path": "scripts/mc_spawn_queue.py",
-        "lines": 1579
-      },
-      {
-        "path": "scripts/mc_autogrind_repo.py",
-        "lines": 1571
+        "lines": 1585
       },
       {
         "path": "scripts/mc_autogrind_rules.py",
+        "lines": 1581
+      },
+      {
+        "path": "scripts/mc_autogrind_repo.py",
         "lines": 1571
       },
       {

@@ -132,7 +132,8 @@ class Policy(unittest.TestCase):
 
     def test_desktop_need(self):
         """Card autogrind-desktop-job-sandbox: endpoint and page refuse a sandboxed start, also when only the task header names it."""
-        need = "rig desktop: the owner's signed-in Chrome on omarchy-rig"
+        chrome = "rig desktop: the owner's signed-in Chrome on omarchy-rig"
+        need = f"{chrome}, drive-screen"
         head = f"# Task\nFlow: short\nHost: rig ({need})\n"
         for risk in (None, "service-deploy", "ingest-install"):
             c = {"id": "d", "s": "planned", "rigNeed": need, **({"risk": risk, "autostart": "1"} if risk else {})}
@@ -140,14 +141,18 @@ class Policy(unittest.TestCase):
         c = {"id": "d", "s": "planned"}
         self.assertEqual(klass(P.press_refusal(c, [], SAT, task_text=head)), "isolate-off")
         self.assertIsNone(P.press_refusal(c, [], SAT, task_text="Host: rig (headless Chrome)\n"))
+        # Card sandbox-relay-hold-release: the sandbox reaches the signed-in Chrome through the browser relay.
+        self.assertIsNone(P.press_refusal({**c, "rigNeed": chrome}, [], SAT, task_text=f"Host: rig ({chrome})\n"))
         window = [{"rule": "svc-window", "reason": "service deploy starts only after close", "eta": ETA}]
         svc = {"id": "s", "risk": "service-deploy", "autostart": "1"}
         self.assertEqual(P.armable(window, svc, now=TUE), [])
         self.assertIsNone(P.armable(window, svc, task_text=head, now=TUE))
+        self.assertEqual(P.armable(window, svc, task_text=f"Host: rig ({chrome})\n", now=TUE), [])
         with mock.patch.object(UB, "_task_head", lambda card, lines=20: head):
             self.assertIn("isolate-off", {g["rule"] for g in page_gates({"id": "p", "s": "partial"}, SAT)})
-        with mock.patch.object(UB, "_task_head", lambda card, lines=20: ""):
-            self.assertNotIn("isolate-off", {g["rule"] for g in page_gates({"id": "p", "s": "partial"}, SAT)})
+        for text in ("", f"Host: rig ({chrome})\n"):
+            with mock.patch.object(UB, "_task_head", lambda card, lines=20: text):
+                self.assertNotIn("isolate-off", {g["rule"] for g in page_gates({"id": "p", "s": "partial"}, SAT)})
 
     def test_same_tag_reading_as_autogrind(self):
         for tg in (["autostart"], [" Autostart "], "kb autostart", "autostart:no", "no_autostart", '["kb","autostart"]', None, ""):

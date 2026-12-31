@@ -173,8 +173,8 @@ class HostApproval(unittest.TestCase):
 
     def test_a_yes_covers_the_signed_in_chrome_only_when_the_menu_named_it(self):
         """Card autogrind-desktop-job-sandbox."""
-        hold = {**HOLD, "reason": "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)",
-                "matched": "declared need: signed-in Chrome"}
+        hold = {**HOLD, "reason": f"{mc_gates.BEYOND_RELAY_HOLD} (no job sandbox reaches it; Chief: mc-spawn --isolate off)",
+                "matched": "declared need: desktop"}
         self.task("Host: rig\n")
         card = {**CARD, "s": "planned", "n": "Read the plan page", "src": "", "rigNeed": "GPU, desktop"}
         q = self.yes_on_our_menu(card, (hold,))["question"]

@@ -237,12 +237,18 @@ describe("finding blocks", () => {
     expect(r.text).toBe("(see \n📈 Chart: Flow chart). Then text.\n\n📈 Chart: Sequence diagram");
   });
   test("scan time stays linear (review finding 2)", () => {
-    const t0 = performance.now();
-    for (const s of [`${"~".repeat(40_000)}\``, "```a\n".repeat(12_000), `${"```a\n".repeat(12_000)}${FLOW}`, "````mermaid\n```mermaid\n".repeat(4_000), "``` ".repeat(12_000), "```mermaid\n".repeat(6_000), fence(`gantt${"\n".repeat(40_000)}x`), fence("%%{".repeat(20_000)), `${"- ```mermaid\nx\n\n".repeat(6_000)}\`\`\`js`, fence(`graph TD\nclass${" ".repeat(40_000)}!`), fence(`x${" ".repeat(40_000)}title`)]) {
-      findCharts(s);
-      hideDiagrams(s);
+    const inputs = [`${"~".repeat(40_000)}\``, "```a\n".repeat(12_000), `${"```a\n".repeat(12_000)}${FLOW}`, "````mermaid\n```mermaid\n".repeat(4_000), "``` ".repeat(12_000), "```mermaid\n".repeat(6_000), fence(`gantt${"\n".repeat(40_000)}x`), fence("%%{".repeat(20_000)), `${"- ```mermaid\nx\n\n".repeat(6_000)}\`\`\`js`, fence(`graph TD\nclass${" ".repeat(40_000)}!`), fence(`x${" ".repeat(40_000)}title`)];
+    // Best of 3: a busy CI runner can slow one round (pipeline 3980: 2.1 s); a scan that is not linear is slow in all.
+    let best = Infinity;
+    for (let round = 0; round < 3 && best >= 1_500; round++) {
+      const t0 = performance.now();
+      for (const s of inputs) {
+        findCharts(s);
+        hideDiagrams(s);
+      }
+      best = Math.min(best, performance.now() - t0);
     }
-    expect(performance.now() - t0).toBeLessThan(1_500);
+    expect(best).toBeLessThan(1_500);
   });
   test("the picture gate counts diagrams, not text that is none", () => {
     expect(findCharts(SEQ).filter(drawable).length).toBe(1);

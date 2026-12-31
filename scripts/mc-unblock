@@ -434,8 +434,8 @@ def own_gates(c, inp, wf):
             for h in mc_start_policy.field_press_holds(c, inp["now"] / 1000):
                 if h["rule"] not in {x["rule"] for x in out}:
                     add(h["rule"], h["reason"], h.get("eta"))
-            if "isolate-off" not in {x["rule"] for x in out} and mc_gates.card_needs_desktop(c, _task_head(c, 80)):
-                add("isolate-off", f"{mc_gates.DESKTOP_NEED}; Chief starts it outside the sandbox: mc-spawn --isolate off")  # card autogrind-desktop-job-sandbox
+            if "isolate-off" not in {x["rule"] for x in out} and mc_gates.card_needs_beyond_relay(c, _task_head(c, 5000)):
+                add("isolate-off", f"{mc_gates.BEYOND_RELAY_HOLD}; Chief starts it outside the sandbox: mc-spawn --isolate off")  # card autogrind-desktop-job-sandbox
             _hard_risk_reasons = {
                 "secrets": "needs secrets/sign-in not on the rig",
                 "destructive": "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)",

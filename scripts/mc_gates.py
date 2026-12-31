@@ -345,14 +345,60 @@ _DESKTOP_SAID = re.compile(r"(?m)^What it uses on the rig: (?:.*; )?" + DESKTOP_
 
 def card_needs_desktop(c, task_text=""):
     """The words with which card c or its task header declares a need for the signed-in Chrome or the desktop, else None
-    (mc_boat.hidden_desktop_need). No sandbox profile reaches them."""
+    (mc_boat.hidden_desktop_need). An owner menu names this access; card_needs_beyond_relay decides the hold."""
+    return _desktop_need(c, task_text)
+
+
+# Card sandbox-relay-hold-release: the hold text of card_needs_beyond_relay (mc-autogrind, the mc-spawn queue).
+BEYOND_RELAY_HOLD = "needs the desktop, or more of the signed-in Chrome than its tabs, or pays, deletes or uses a login there"
+_PLAN = r"(?:paid|annual|yearly|monthly|pro|premium|plus|business|team|enterprise)"
+# What stays with the owner in the signed-in Chrome: money, deletion, credentials. Broad on purpose: a wrong hit only keeps the
+# owner menu.
+_ACTS = (
+    r"[$€£]\s?\d|\b\d[\d.,]{0,12}\s?(?:dollars?|bucks|usd|euros?|eur|gbp)\b|\b(?:pay(?:s|ing)?|payments?|(?:credit|debit|saved|gift) cards?|money(?! movement)"
+    r"|buy(?:s|ing)?|purchas(?:e|es|ing)|subscrib(?:e|es|ing)|donat\w+|renew\w*|top(?:ping)?[- ]?up|wire|withdraw\w*|deposit\w*|refund\w*|transfer\w*"
+    r"|shopping|cart|(?:start|activate)\s+(?:an?|the|his)\s+(?:paid|pro|premium)|venmo|paypal|zelle|amex|mastercard|charg(?:e|es|ing)\s+(?:his|the|my|it)"
+    r"|(?:complete|finish|submit)\s+(?:the\s+)?check-?out|check-?out (?:page|form)|(?:go|goes|going|proceed)\s+to\s+(?:the\s+)?check-?out"
+    r"|(?:order|book|reserve)\s+(?:an?|the|another|some|two|three|\d+|me|us|him|it|them)|(?:upgrade|switch)\s+(?:[\w'’-]+\s+){0,3}?to\s+(?:the\s+)?" + _PLAN +
+    r"|(?:sign(?:ing)?[- ]?up\s+for|get|choose|pick|select|take)\s+(?:an?|the|his)\s+" + _PLAN + r"\s+(?:plan|tier|subscription|version|membership)"
+    r"|add\s+(?:\w+\s+){0,2}credits|(?:settle|approve)\s+(?:\w+\s+){0,3}(?:invoices?|bills?)|\d[\d.,]{0,12}\s?(?:btc|eth|usdc)"
+    r"|(?:plac(?:e|es|ing)|submit)\s+(?:an?|the|his|this|two|three|\d+)\s+(?:\w+\s+)?(?:orders?|bids?)|bids?\s+on|upgrade\s+(?:to|the|his)\s+(?:\w+\s+){0,3}(?:plan|account|subscription)"
+    r"|delet(?:e|es|ing)|eras(?:e|es|ing)|permanently|deactivat(?:e|es|ing)|empt(?:y|ies|ying)\s+(?:the|his)\s+(?:trash|bin|mailbox|inbox)"
+    r"|clos(?:e|es|ing)\s+(?:the|his|my|this)\s+(?:\w+\s+){0,3}account"
+    r"|(?:type|enter|use|with|fill in|copy|paste|submit|get|create|rotate|generate)\s+(?:[\w'’-]+\s+){0,3}?"
+    r"(?:passwords?|passcodes?|otps?|(?:login|verification|one-time|security|2fa|recovery) codes?|api[- ]?keys?|(?:access|api) tokens?))\b")
+# "Order toner on Amazon": a verb at the start of a clause, not "order status" or "book list".
+_ORDERS = r"(?:order|book|reserve)\s+(?!(?:of|by|in|is|to|status|history|numbers?|path|page|list|ids?|book)\b)\w"
+_OWNER_ACT = re.compile(_ACTS + r"|(?:^[ \t>*#-]{0,8}(?:\[[ xX]\]\s|\d{1,3}[.)]\s)?|[.,;:]\s|\b(?:then|and|to)\s)" + _ORDERS, re.I | re.M)
+# A denial counts only when the act follows it directly ("do not pay", "never make a payment"): "no API to pay it" is no denial.
+# An exception or a limit ("nothing except", "unless") is no denial either.
+_NO_OWNER_ACT = re.compile(
+    r"https?://\S+|" + re.escape(BEYOND_RELAY_HOLD) +
+    r"|\b(?:no|not|never|without|don['’]t)[ \t]+(?![^.,;:!?|/\n()–—→]{0,80}\b(?:except|unless|other than|more than|before|instead)\b)"
+    r"(?=(?:(?:make|send|add|do)\s+)?(?:(?:an?|any|the)\s+)?(?:" + _ACTS + "|" + _ORDERS + r"))"
+    r"(?:(?!\b(?:but|so|then|and|which|until|already|to|by)\b|\s-\s)[^.,;:!?|/\n()–—→])*", re.I)
+
+
+def card_needs_beyond_relay(c, task_text=""):
+    """card_needs_desktop without a need that the browser relay covers: the sandbox reaches the tabs of the signed-in Chrome
+    through it, in each profile. The rest needs a start outside the sandbox. A card whose text names a payment, a deletion or a
+    credential (_OWNER_ACT) stays in the rest: the owner answers its menu first."""
+    words = _desktop_need(c, task_text, relay=True)
+    if words or not card_needs_desktop(c, task_text):
+        return words
+    text = "\n".join(str(c.get(k) or "") for k in ("t", "n", "rigNeed", "host", "boat")) + "\n" + str(task_text or "")
+    act = _OWNER_ACT.search(_NO_OWNER_ACT.sub(" ¦ ", text))
+    return act.group(0) if act else None
+
+
+def _desktop_need(c, task_text, relay=False):
     if not isinstance(c, dict) or not (any(c.get(k) for k in ("rigNeed", "host", "boat")) or "host" in str(task_text or "").lower()):
         return None
     try:
         import mc_boat
     except ImportError:  # a copy of this file alone
         return None
-    return mc_boat.hidden_desktop_need(c, str(task_text or ""))
+    return mc_boat.hidden_desktop_need(c, str(task_text or ""), relay=relay)
 
 
 def card_needs_isolate_off(c, rec=None):
@@ -388,7 +434,7 @@ def card_needs_isolate_off(c, rec=None):
             return True
     if HOST_ONLY_TITLE.search(str(c.get("t") or "")):
         return True
-    if card_needs_mac(c) or card_needs_desktop(c):  # no sandbox profile, elevated or not, reaches the Mac or the desktop
+    if card_needs_mac(c) or card_needs_beyond_relay(c):  # no sandbox profile, elevated or not, reaches the Mac or the desktop
         return True
     return False
 

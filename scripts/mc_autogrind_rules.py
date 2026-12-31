@@ -100,6 +100,8 @@ def _call(deps, name, default_fn, *args, **kwargs):
 # code's own answer to "what holds the card next if this hold clears". Rule ids -> kinds: config/gate-kinds.json.
 PEEL_MAX = 12
 
+# "the site needs a sign-in" says why the job uses the signed-in Chrome; it asks for no login.
+_SITE_SIGN_IN = re.compile(r"\b(?:needs?|requires?|behind)\s+(?:a|the)\s+(?:sign-?in|log-?in)\b", re.I)
 def _gate(ctx, rid):
     """False when rule `rid` is waived (gates_of only); else records it as the rule that fires and returns True."""
     w = ctx.get("waive")
@@ -1174,6 +1176,10 @@ def skip_reason(c, ctx, *, deps):
     # "vertex-restart-when-idle-flake"), not an instruction, so the action rules read the title, note and task only.
     # Card autogrind-deploy-done-probe-left: exact text of this one card that only names an order, a flag or a code folder.
     act_note, act_task = named_note_cut(clean_note, cid), named_text_cut(clean_task, cid)
+    # Card sandbox-relay-hold-release: what the job does in the signed-in Chrome can stand only in its declared need. No owner
+    # menu shows that need any more, so the risk rules below read it too.
+    need = "\n" + "\n".join(mc_boat.declared_rig_needs(c)) if getattr(deps, "mc_gates", mc_gates).card_needs_desktop(c) else ""
+    raw, act_note, secrets_note = raw + need, act_note + need, secrets_note + _SITE_SIGN_IN.sub(" ¦ ", need)
     seen = title + "\n" + act_note + "\n" + act_task
     risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, act_note)) + "\n" + quoted_cut(that_choice_cut(act_task)))
     # Owner 2026-11-15 (https://discord.com/channels/1450000000033554432/1450000000054525952/1450000000876609536):
@@ -1186,7 +1192,7 @@ def skip_reason(c, ctx, *, deps):
     secrets_text = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, secrets_note)) + "\n" + quoted_cut(secrets_task))
     # Card autogrind-vertex-only-block-live-arm: ARM_REF reads uncut title+note+task (catching quoted/tabled scripts & endpoints)
     # without matching harmless card ID slugs (e.g. id="vertex-arm-live-badge") when a title is present.
-    raw_no_id = (title if title.strip() else cid) + "\n" + clean_note + "\n" + clean_task
+    raw_no_id = (title if title.strip() else cid) + "\n" + clean_note + need + "\n" + clean_task
     if ((("arm" in risk.lower()) and _hit_arm_ref(ctx, strip_limits_and_rails(risk)))
             or (("arm" in raw_no_id.lower()) and _hit_arm_ref(ctx, strip_limits_and_rails(raw_no_id)))) and _gate(ctx, "arming"):
         return "trading orders/arming"
@@ -1288,15 +1294,17 @@ def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False, *, deps
         if c_risk in ("ingest-install", "service-deploy"):  # never point an elevated-profile card at --isolate off
             return f"needs ssh to the Mac (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
         return "needs ssh to the Mac (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
-    # Card autogrind-desktop-job-sandbox: the sandbox hides the desktop session, the Chrome sockets and the relay port.
-    words = getattr(deps, "mc_gates", mc_gates).card_needs_desktop(c, clean_task)
+    # Card autogrind-desktop-job-sandbox: the sandbox hides the desktop session and the Chrome sockets. It reaches the tabs of
+    # the signed-in Chrome through the browser relay, so such a need holds no card (card sandbox-relay-hold-release).
+    gates = getattr(deps, "mc_gates", mc_gates)
+    words = gates.card_needs_beyond_relay(c, clean_task)
     if words and _gate(ctx, "isolate-off"):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] = f"declared need: {words}"  # no «»: the menu would show the Host: line as the step
         c_risk = str(c.get("risk") or "").strip().lower()
         if c_risk in ("ingest-install", "service-deploy"):
-            return f"needs the signed-in Chrome or the desktop (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
-        return "needs the signed-in Chrome or the desktop (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
+            return f"{gates.BEYOND_RELAY_HOLD} (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
+        return f"{gates.BEYOND_RELAY_HOLD} (no job sandbox reaches it; Chief: mc-spawn --isolate off)"
     # A released ingest-install card installs through the host broker; the Mac stays out of reach for it too.
     why = None if ingest_released else getattr(deps, "mc_gates", mc_gates).card_sandbox_write_ro(seen, clean_task)
     if why and _gate(ctx, "host-ro-path"):
@@ -1501,6 +1509,8 @@ def pick(cards, ctx, free, *, deps):
         boat = bool((lanes is not None or boat_only) and ctx.get("boatOk") and ctx["boatOk"](c, stack, route_text))
         rig_need = getattr(deps, "mc_boat", mc_boat).rig_gitlab_need(
             card=c, task_text=route_text, cwd=repo if ctx.get("repo") else None) if boat_only and not boat else None
+        if boat_only and not boat and not rig_need and getattr(deps, "mc_boat", mc_boat).hidden_desktop_need(c, route_text):
+            rig_need = "signed-in Chrome or desktop"
         if rig_need:  # card autogrind-ciconfig-route: no Boat slot can ever run it, so the reason names the conflict
             ctx.setdefault("waits", {})[c.get("id")] = (
                 "external", f"boat-only card needs the rig ({rig_need}); remove boatOnly or change its repo")

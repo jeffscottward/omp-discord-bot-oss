@@ -286,11 +286,12 @@ class DrainLock(unittest.TestCase):
     def test_a_held_handoff_keeps_the_need_of_its_row_on_the_card(self):
         """Card autogrind-desktop-job-sandbox: else the owner menu does not name Chrome and the card can start in the sandbox."""
         import mc_gates
-        need = "the owner's signed-in Chrome on omarchy-rig"
+        chrome = "the owner's signed-in Chrome on omarchy-rig"
+        need = f"{chrome}, drive-screen"
         first = self.m.read_jsonl(self.m.QUEUE)
         items = {"items": self.cards}
 
-        def drain(row, card=(), head="", fails=()):
+        def drain(row, card=(), head="", fails=(), why="needs the desktop"):
             """The mc calls for card w0 when its hand-off is held; `head` is the header of the row's own task file."""
             self.cards[:] = [{**c, **dict(card)} if c["id"] == "w0" else c for c in self.cards if c.get("id")]
             with open(self.m.ITEMS, "w") as f:
@@ -314,7 +315,7 @@ class DrainLock(unittest.TestCase):
                 self.assertEqual(self.m.drain_queue(False), 0)
             self.assertNotIn("w1", [c[1] for c in calls])
             self.assertEqual([c[0] for c in calls if c[1] == "w0"][-1:], ["set"], calls)
-            self.assertIn("signed-in Chrome or the desktop", calls[-1][3])
+            self.assertIn(why, calls[-1][3])
             return calls
         both = [["field", "w0", "rigNeed", need], ["field", "w0", "host", "rig"]]
         self.assertEqual(drain({"rigNeed": need})[:-1], both)
@@ -325,6 +326,13 @@ class DrainLock(unittest.TestCase):
         self.assertIn(f"The card field rigNeed could not be set to: {need}.", failed[-1][3])
         self.assertEqual(drain({"rigNeed": need}, card={"rigNeed": "GPU", "host": "rig"})[:-1], [["field", "w0", "rigNeed", f"{need}; GPU"]])
         self.assertEqual(drain({"rigNeed": need}, card={"rigNeed": need, "host": "rig"})[:-1], [])
+        # Card sandbox-relay-hold-release: the signed-in Chrome alone holds nothing, so it does not hide the desktop need of the row.
+        self.assertEqual(drain({"rigNeed": need}, card={"rigNeed": chrome, "host": "rig"})[:-1], [["field", "w0", "rigNeed", f"{need}; {chrome}"]])
+        # A row held by another gate still keeps the need: the menu names Chrome and the next start stays off Boat.
+        self.assertEqual(drain({"rigNeed": chrome}, card={"rigNeed": "GPU", "host": "rig", "risk": "secrets"}, why="secrets")[:-1],
+                         [["field", "w0", "rigNeed", f"{chrome}; GPU"]])
+        guess = {"rigNeed": "desktop: guess from the note", "host": "rig", "risk": "secrets"}  # joined, the guess would hold the card
+        self.assertEqual(drain({"rigNeed": chrome}, card=guess, why="secrets")[:-1], [["field", "w0", "rigNeed", chrome]])
 
     def test_handoff_reservation_uses_no_lane(self):
         """A --queue hand-off starts nothing, so its reservation is no rig job; the guard of a real start still is."""

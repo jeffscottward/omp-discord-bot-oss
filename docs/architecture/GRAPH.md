@@ -14,7 +14,7 @@
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
 | `src` | 5 | 10805 |
-| `src/ask` | 27 | 8550 |
+| `src/ask` | 27 | 8613 |
 | `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
@@ -122,19 +122,19 @@ None (0 strongly connected components of size > 1).
 | `src/board/mainblocker.ts` | 600 |
 | `src/security/secretdrop.ts` | 593 |
 | `src/config.ts` | 589 |
+| `src/ask/askgate.ts` | 586 |
 | `src/ask/decider.ts` | 586 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/main/card-ask.ts` | 551 |
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
-| `src/ask/askgate.ts` | 523 |
 | `src/ops/ownerntfy.ts` | 503 |
 | `src/jobs/quickreply.ts` | 501 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 97 (83190 lines)
+- **Python modules (deduped):** 97 (83284 lines)
 - **Internal import edges:** 275 (204 top-level, 71 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
@@ -151,7 +151,7 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/mc_boat.py` | 6003 |
+| `scripts/mc_boat.py` | 6035 |
 | `scripts/mc_isolate.py` | 3859 |
 | `scripts/mc_host_gate.py` | 3317 |
 | `kit/bin/mc` | 3275 |
@@ -160,8 +160,8 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc_push_broker.py` | 2196 |
 | `kit/bin/mc-stallheal` | 2108 |
 | `kit/bin/mc-autoclear` | 2104 |
+| `scripts/mc_gates.py` | 1948 |
 | `scripts/mc-unblock` | 1943 |
-| `scripts/mc_gates.py` | 1902 |
 | `scripts/mc_autogrind_text.py` | 1899 |
 | `scripts/mc-harness-evals` | 1809 |
 | `kit/bin/mc_prguard.py` | 1791 |
