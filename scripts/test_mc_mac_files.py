@@ -373,10 +373,10 @@ class TaskText(unittest.TestCase):
                             ("# It's safe\ngh auth status; gh pr list", False), ("cat <<E\nit's\nE\ngh auth status\nls -t", False)):
             self.assertEqual(bool(m.login_change(["bash", "-c", script])), bad, script)
         self.assertEqual([c for c in passed if m.login_change(shlex.split(c))], [])
-        start = time.monotonic()
+        start = time.process_time()
         for text in ("1 2 3 4 5\n", "NAME=some_value\n", "\n", "$(", "bash -c ", "a b "):
             m.login_change(["bash", "-c", text * (60_000 // len(text))])
-        self.assertLess(time.monotonic() - start, 10)
+        self.assertLess(time.process_time() - start, 10)
 
 
 if __name__ == "__main__":

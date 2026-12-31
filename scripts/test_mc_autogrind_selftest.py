@@ -668,9 +668,9 @@ def run_selftest(mod, script_path=None):
                                                             "Then redeploy the exec-node engine.\n", risk="code"), "trading engine deploy")
     check("read-only systemctl status is no deploy", why_task(clean_task + "Check with ssh remotevps systemctl status vertex-history.\n",
                                                               risk="research"), None)
-    t0 = time.time()
+    t0 = time.process_time()
     why_task("Risk: code\n" + " " * 200_000 + "\n" + "a" * 100_000 + " " + "b" * 100_000, risk="code")
-    check("declared path: 200 KB of spaces/long words under 10 s", time.time() - t0 < 10, True)
+    check("declared path: 200 KB of spaces/long words under 10 s", time.process_time() - t0 < 10, True)
     check("risk orders skips clean text", why_task(clean_task, risk="orders"), "trading orders/arming")
     check("risk engine-deploy skips", why_task(clean_task, risk="engine-deploy"), "trading engine deploy")
     check("risk secrets skips", why_task(clean_task, risk="Secrets"), "needs secrets/sign-in not on the rig")
@@ -1033,12 +1033,12 @@ def run_selftest(mod, script_path=None):
               vt("Hard limit: never arm trading, never place or change live orders, never change risk settings (sizes, caps, "
                  "gates, kill switches), never start, stop, restart or reconfigure live trading units or timers; those stay "
                  "owner decisions (one ask menu).\nDeploy the web build after CI is green.", st), None)
-    t0 = time.time()
+    t0 = time.process_time()
     for blob in (" " * 200_000, "\n" * 200_000, " \t\n" * 70_000, ("Deploy the web build. " * 10_000), "deploy " * 30_000,
                  "deploy to RemoteVPS " * 10_000, "```\n" * 50_000,
                  "restart caddy RemoteVPS " * 9_000, "Restart vertex-history via IBKR and IB " * 5_000):
         vt(blob)
-    check("200 KB whitespace / prose stays fast", time.time() - t0 < 15, True)  # was 58 s for one blob
+    check("200 KB whitespace / prose stays fast", time.process_time() - t0 < 15, True)  # was 58 s for one blob
     check("bulleted Arm after an unpunctuated line", vt("Steps\n- Arm SPY at 09:30"), "trading orders/arming")
     check("rail + 'submit them to IBKR'", vt("Research only: no orders, no alerts, no trading permission. Afterwards "
                                              "submit them to IBKR."), "trading orders/arming")
@@ -1059,9 +1059,9 @@ def run_selftest(mod, script_path=None):
     for harmless in ("| `apps/web/src/components/portal/nautilus-arm-model.ts:21` | Arm status badge |",
                      "Benchmark arm median duration is null.", "Build arm64 images for the rig."):
         check(f"arm noun or name starts: {harmless[:40]}", vt(harmless), None)
-    t0 = time.time()
+    t0 = time.process_time()
     vt("buy" + "/buy" * 20000 + " x")
-    check("no slow regex on a 100 KB slash chain", time.time() - t0 < 5, True)
+    check("no slow regex on a 100 KB slash chain", time.process_time() - t0 < 5, True)
     check("EGM codebase B1: fragment rail + comma clause", vt("No trading-engine restart, except right after the close."),
           "trading engine deploy")
     check("un-arm still skips", vt("Un-arm the node first."), "trading orders/arming")

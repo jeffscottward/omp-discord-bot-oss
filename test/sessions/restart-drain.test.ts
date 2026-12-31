@@ -137,7 +137,7 @@ describe("restart-when-idle.sh", () => {
   // removes it right before that /health poll; resumeInSafe: the fake safe-restart removes it. drainFails(call): the
   // fake POST /drain answers HTTP 500 to that call (0-based); a refused call does not change `drained` and is not
   // recorded in `drains`. env: extra variables for the waiter (they win over the defaults).
-  async function run(opts: { defaultDrain?: boolean; safeDirtyOnce?: boolean; ciFails?: boolean; gateFails?: boolean; gateFailsOnce?: boolean; giveUpAfter?: number; headMoves?: boolean; shas?: [string, string]; paused?: boolean; resumeAtPoll?: number; resumeInSafe?: boolean; drainFails?: (call: number) => boolean; env?: Record<string, string>; health: (n: number, drained: boolean) => object }) {
+  async function run(opts: { mcRefuses?: boolean; defaultDrain?: boolean; safeDirtyOnce?: boolean; ciFails?: boolean; gateFails?: boolean; gateFailsOnce?: boolean; giveUpAfter?: number; headMoves?: boolean; shas?: [string, string]; paused?: boolean; resumeAtPoll?: number; resumeInSafe?: boolean; drainFails?: (call: number) => boolean; env?: Record<string, string>; health: (n: number, drained: boolean) => object }) {
     const dir = mkdtempSync(join(tmpdir(), "rwi-"));
     // Always a temp path: a real pause on the rig must never change a test.
     const pauseFile = join(dir, "paused.json");
@@ -147,8 +147,16 @@ describe("restart-when-idle.sh", () => {
     // The fake notify logs the channel and args and answers like notify-owner.ts ("posted <id>").
     writeFileSync(join(dir, "notify"), `#!/bin/sh\nn=$(( $(cat ${dir}/cnt 2>/dev/null || echo 0) + 1 )); echo $n > ${dir}/cnt\nprintf 'ch=%s %s\\n---\\n' "\${OMP_NOTIFY_CHANNEL:-default}" "$*" >> ${notes}\necho "posted 90$n"\n`, { mode: 0o755 });
     writeFileSync(join(dir, "safe"), `#!/bin/sh\necho called >> ${safeLog}\ncp ${dir}/state.json ${dir}/state.atsafe 2>/dev/null\n${opts.resumeInSafe ? `rm -f ${pauseFile}\n` : ""}${opts.safeDirtyOnce ? `if [ ! -e ${dir}/dirty ]; then touch ${dir}/dirty; echo "NOT RESTARTED: the checkout has uncommitted changes"; exit 3; fi\n` : ""}echo "OK: healthy at abc"\n`, { mode: 0o755 });
-    // Fake mc (card restart-flow-queue-line): logs each call; "get" finds the card it added.
-    writeFileSync(join(dir, "mc"), `#!/bin/sh\necho "$*" >> ${dir}/mc.log\n`, { mode: 0o755 });
+    // Fake mc (card restart-flow-queue-line): logs each call. Like the real one, "add" refuses a job pane, and "get"
+    // prints null with exit 0 for a card that does not exist.
+    writeFileSync(join(dir, "mc"), `#!/bin/sh
+echo "$*" >> ${dir}/mc.log
+case "$1" in
+  add) [ -z "$HERDR_PANE_ID" ] && [ ! -e ${dir}/mc.refuse ] || exit 2; echo "$2" > ${dir}/mc.card; echo "created $2" >> ${dir}/mc.log ;;
+  get) if [ "$(cat ${dir}/mc.card 2>/dev/null)" = "$2" ]; then echo "{\\"id\\": \\"$2\\"}"; else echo null; fi ;;
+esac
+`, { mode: 0o755 });
+    if (opts.mcRefuses) writeFileSync(join(dir, "mc.refuse"), "");
     // gateFailsOnce: the first gate run fails (a merge landed during it), later runs pass.
     const gateFail = "echo 'GATE FAIL at abc: tests (bun test)'; exit 1";
     writeFileSync(join(dir, "gate"), opts.gateFails ? `#!/bin/sh\n${gateFail}\n` : opts.gateFailsOnce
@@ -287,6 +295,22 @@ describe("restart-when-idle.sh", () => {
     expect(r.notes).not.toMatch(/queue the restart again|Push it|needs a manual fix/i);
     const s = JSON.parse(r.stateAfter);
     expect(s).toMatchObject({ phase: "fix", fix: "restart-fix-aaaaaaa", sha: "aaaaaaaaaa" });
+  });
+
+  // Card orphan-pr-omp-discord-bot-419: the waiter inherits the pane of the job that queued it, and mc refuses such an add.
+  test("gate failure: the fix card is opened also when a job pane queued the restart", async () => {
+    const r = await run({ gateFails: true, env: { HERDR_PANE_ID: "wB:p1" }, health: () => busy });
+    expect(r.mcLog).toContain("created restart-fix-aaaaaaa");
+    expect(r.notes).toContain("Fixing it: fix card `restart-fix-aaaaaaa` opened");
+    expect(JSON.parse(r.stateAfter)).toMatchObject({ phase: "fix", fix: "restart-fix-aaaaaaa" });
+  });
+
+  test("gate failure: a fix card that mc did not create is never named", async () => {
+    const r = await run({ gateFails: true, mcRefuses: true, health: () => busy });
+    expect(r.mcLog).toContain("get restart-fix-aaaaaaa");
+    expect(r.notes).toContain("Fixing it: the job that queued this restart fixes it");
+    expect(r.notes).not.toContain("fix card");
+    expect(r.stateAfter).not.toContain("restart-fix-aaaaaaa");
   });
 
   test("queue line state: restarting during the restart, removed after it", async () => {
@@ -513,7 +537,7 @@ describe("restart-when-idle.sh", () => {
     expect(r.code).toBe(6);
     expect(r.safeCalls).toBe(0);
     expect(r.drains).toEqual([]);
-    expect(r.ciLog).toBe("aaaaaaaaaa 3600\n");
+    expect(r.ciLog).toBe("aaaaaaaaaa 7200\n");
     expect(r.notes).toContain("no green GitLab pipeline");
     expect(r.notes).toContain("aaaaaaa");
   });
@@ -536,10 +560,16 @@ describe("restart-when-idle.sh", () => {
     expect(r.notes).not.toContain("is not on origin/main");
   });
 
+  // Pipeline 4082 (2026-12-31) waited 29 min for a runner and ran 48 min.
+  test("the CI wait covers the runner queue and a slow pipeline (77 min)", async () => {
+    const r = await run({ env: { OMP_RESTART_CI_WAIT: "" }, health: () => ({ ...busy, running: [], queued: [] }) });
+    expect(Number(r.ciLog.trim().split(" ")[1])).toBeGreaterThan(77 * 60);
+  });
+
   test("green CI: the CI check runs on the gated SHA before the restart", async () => {
     const r = await run({ health: () => ({ ...busy, running: [], queued: [] }) });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe("aaaaaaaaaa 3600\n");
+    expect(r.ciLog).toBe("aaaaaaaaaa 7200\n");
     expect(r.safeCalls).toBe(1);
   });
 
@@ -865,7 +895,7 @@ describe("restart-when-idle.sh", () => {
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
+    expect(r.ciLog).toBe(`${mainSha} 7200\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).toContain(`checkout is on non-main branch 'ws/mq-title-card-link'; resolving 'main' (${mainSha.slice(0, 7)}) instead of HEAD (${featSha.slice(0, 7)})`);
   });
@@ -886,7 +916,7 @@ describe("restart-when-idle.sh", () => {
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
+    expect(r.ciLog).toBe(`${mainSha} 7200\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).toContain("checkout is on non-main branch 'ws/stale-merged'; resolving 'main'");
   });
@@ -907,7 +937,7 @@ describe("restart-when-idle.sh", () => {
       args: () => [mainSha],
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
+    expect(r.ciLog).toBe(`${mainSha} 7200\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).not.toContain("checkout is on non-main branch");
   });
@@ -1001,7 +1031,7 @@ exit 0
 `,
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${pushedElsewhereSha} 0\n${pushedElsewhereSha} 3600\n`);
+    expect(r.ciLog).toBe(`${pushedElsewhereSha} 0\n${pushedElsewhereSha} 7200\n`);
     expect(r.safeSeen).toBe(pushedElsewhereSha);
   });
 
@@ -1036,7 +1066,7 @@ exit 0
 `,
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainV1} 3600\n${mainV2} 3600\n`);
+    expect(r.ciLog).toBe(`${mainV1} 7200\n${mainV2} 7200\n`);
     expect(r.safeSeen).toBe(mainV2);
   });
 
@@ -1052,7 +1082,7 @@ exit 0
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${detachedSha} 3600\n`);
+    expect(r.ciLog).toBe(`${detachedSha} 7200\n`);
     expect(r.safeSeen).toBe(detachedSha);
     expect(r.stderr).toBe("");
   });

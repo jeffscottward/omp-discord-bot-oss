@@ -50,9 +50,9 @@ class TestVertexGateCorpus(unittest.TestCase):
     def test_redos_200kb_whitespace_is_linear(self):
         # 200 KB adversarial whitespace/newline payload that previously took 39.7s in SOFT_UNWRAP_RE
         payload = (" " * 200 + "\n") * 1000 + "Vertex UI: show armed status pill on strategy header"
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         hit = mc_vertex_gate.vertex_gate_hit(payload)
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        elapsed_ms = (time.process_time() - t0) * 1000.0
         self.assertIsNone(hit)
         self.assertLess(elapsed_ms, 50.0, f"ReDoS regression: took {elapsed_ms:.1f}ms")
 
@@ -66,9 +66,9 @@ class TestVertexGateCorpus(unittest.TestCase):
             ("trade concentration " * 10_000, False),
             ("Update " + "trade concentration " * 10_000, False),
         ):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             hit = mc_vertex_gate.vertex_gate_hit(payload)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            elapsed_ms = (time.process_time() - t0) * 1000.0
             self.assertEqual(hit is not None, want_hit)
             self.assertLess(elapsed_ms, 250.0, f"ReDoS regression on {payload[:20]!r}: {elapsed_ms:.1f}ms")
 
@@ -81,9 +81,9 @@ class TestVertexGateCorpus(unittest.TestCase):
             ("Update trade concentration to" + " " * 200_000 + "x", False),
             ("Update trade concentration -" + " " * 200_000 + "x", False),
         ):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             got = mc_vertex_gate.has_sensitive_token(payload)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            elapsed_ms = (time.process_time() - t0) * 1000.0
             self.assertEqual(got, want_hit)
             self.assertLess(elapsed_ms, 250.0, f"Raw ReDoS regression on {payload[:28]!r}: {elapsed_ms:.1f}ms")
 

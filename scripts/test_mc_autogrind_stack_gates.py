@@ -322,12 +322,12 @@ class TestTradingLimitsBlock(unittest.TestCase):
                 self.assertEqual(len(AG._limits_spans(put(text, True))), 1)
 
     def test_linear_time(self):
-        start = time.monotonic()
+        start = time.process_time()
         for text in (AG.LIMITS_OPEN * 20_000, AG.limits_block() * 2_000, (AG.limits_block() + " " * 200) * 2_000, "## Original task\n# Auto-started: x\n" * 5_000):
             mc_gates.limits_apply({"id": "gr-x"}, text)
             AG.set_limits_block(text, True)
             AG.set_limits_block(text, False)
-        self.assertLess(time.monotonic() - start, 5)
+        self.assertLess(time.process_time() - start, 5)
 
 
 if __name__ == "__main__":

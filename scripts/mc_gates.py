@@ -1151,8 +1151,34 @@ _QUEUED_NOTE = re.compile(
 
 
 _QUEUE_HOLD = re.compile(  # the same notice with any other reason: the reason itself counts
-    r"(?:fm|mc)-spawn queue did not start this sweep hand-off \([^\n]{1,160}?\): autogrind's owner/risk rule holds it: ([^\n]{1,300}?)\. Start it by hand "
-    r"\((?:fm|mc)-spawn\) only when that hold is wrong, or record the gate \((?:fm|mc) field \S+ risk <value>\); needs check")
+    r"(?:fm|mc)-spawn queue did not start this sweep hand-off (\([^\n]{1,160}?\)): autogrind's owner/risk rule holds it: ([^\n]{1,300}?)\. Start it by hand "
+    r"\((?:fm|mc)-spawn\) only when that hold is wrong, or record the gate \((?:fm|mc) field \S+ risk <value>\);"
+    r"((?: The card field [^\n]{1,400}?\.)?) needs check")
+# Card gate-label-hold-note-risk-word: the gate that a hold notice of mc-spawn or mc-autogrind names, with the hint how to record it. The word "risk"
+# of the hint is no trading word. The other gates are not here: the words of their labels count.
+_HELD_KINDS = {GATE_LABEL[k]: k for k in ("money", "security", "deletion", "paid-cost", "database")}
+_HELD_GATE = re.compile(
+    r"((?:fm|mc)-spawn queue did not start this sweep hand-off \([^\n]{1,160}?\): autogrind's owner/risk rule holds it: |\[autogrind: skip rule held it \d+\+? h: )"
+    r"(owner gate(?: in a park note)?: )(" + "|".join(map(re.escape, _HELD_KINDS)) + r")"
+    r"(?: \((?:card (?=\S+\))|record it: (?:fm|mc) field (?=\S+ risk (?:" + "|".join(sorted({GATE_RISK[k] for k in _HELD_KINDS.values()})) + r")\)))([^\s)]+)[^)\n]*\))?(?=\. Start it by hand |\])")
+
+
+def held_gate(note, menu=False):
+    """The gate kind that a hold notice in the note names ("money", "deletion", ...), else None. `menu`: only a notice that always keeps the
+    card his menu. That is the notice of a park note (mc-spawn wrote it over that note, so it is the only record of the gate) and one with
+    a card field that could not be set."""
+    note = str(note or "")
+    lost = menu and any(m.group(3) for m in _QUEUE_HOLD.finditer(note))
+    return next((_HELD_KINDS[m.group(3)] for m in _HELD_GATE.finditer(note) if not menu or lost or "park note" in m.group(2)), None)
+
+
+def _cut_hold(m):
+    """The part of a queue hold notice that counts: its reason, the card field that could not be set and, beside a gate of _HELD_KINDS or such
+    a card field, the hand-off text. With such a card field, the notice of any other reason stays whole: its words keep the menu."""
+    held, label = held_gate(m.group(0)), m.group(2).removeprefix("owner gate in a park note: ").split(" (record it: ")[0]
+    if m.group(3) and not held and label not in GATE_LABEL.values():
+        return m.group(0)
+    return f" ¦ {m.group(1) + ' ¦ ' if held or m.group(3) else ''}{m.group(2)} ¦{m.group(3)} "
 
 
 def _text_tools():
@@ -1170,10 +1196,11 @@ def _text_tools():
 
 def _own_note(note):
     """The note without the exact queue and hold notices mc-spawn and mc-autogrind write."""
+    note = _HELD_GATE.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + (f" (card {m.group(4)})" if m.group(4) else ""), note)
     tools = _text_tools() if "-spawn queue did not start" in note or "[autogrind:" in note else None  # a slow import
     if tools:
         note = tools[1].SKIPHEAL_HOLD_NOTE.sub(" ¦ ", tools[1].SPAWNQ_HOLD_NOTE.sub(r"\1 ¦ ", note))
-    return _QUEUED_NOTE.sub(r"\1 ¦ ", _QUEUE_HOLD.sub(r" ¦ \1 ¦ ", note))
+    return _QUEUED_NOTE.sub(r"\1 ¦ ", _QUEUE_HOLD.sub(_cut_hold, note))
 
 
 def _own_task_text(task_text, card_id):
@@ -1282,10 +1309,11 @@ def _trading_hit(text):
 
 
 def _named_gate(it, text):
-    """(kind, hit) of the hard gate that the card's risk or `text` names, for a card about title-company orders."""
+    """(kind, hit) of the hard gate that the card's risk, a hold notice in its note or `text` names, for a card that stays his menu."""
     risk = str(it.get("risk") or "").strip().lower()
     kind = next((k for k, r in GATE_RISK.items() if r == risk and r in APPROVED_RISKS), None)
-    return (kind, f"risk {risk}") if kind else gate_in_text(text)
+    held = None if kind else held_gate(it.get("n"), menu=True)
+    return (kind, f"risk {risk}") if kind else (held, "the hold note") if held else gate_in_text(text)
 
 
 def _without_own_title_id(text, cid):
@@ -1337,7 +1365,8 @@ def approval_block(it, task_text=""):
     # Card gate-label-db-migration: a word such as "agent instructions" (a feature of the product) does not make a card with
     # "run migration 0038 on production" a harness card. A real harness change does, unless the title names the migration.
     title = str(it.get("t") or "")
-    m = database_change(both)
+    held = held_gate(it.get("n"), menu=True)
+    m = database_change(both) or ("the hold note" if held == "database" else None)
     if m and not names_harness(title) and (database_change(title) or not names_harness(both)):
         return ("database", m)
     # Behind the trading controls, so that it never hides one. In a task file only a change counts: most tasks tell the job to read AGENTS.md.
@@ -1349,7 +1378,8 @@ def approval_block(it, task_text=""):
     # Card gate-label-title-orders: a card about title-company orders stays his menu, with the label of the hard gate that it names.
     # Before the harness mention, which ends no approval.
     seen = next((k for k in it.get("gateSeen") or [] if k == "title-order" or GATE_RISK.get(k) in APPROVED_RISKS), None)
-    if title_order or seen:
+    # Card gate-label-hold-note-risk-word: also a card that a hold notice took the park note from. Never approved without him.
+    if title_order or seen or held:
         return _named_gate(it, named) or (("title-order", title_order) if title_order else (seen, "an earlier note"))
     m = next((rx.search(card) for kind, rx in words[0] if kind == "harness"), None)
     if m or "harness" in (it.get("gateSeen") or []):

@@ -7902,7 +7902,7 @@
       "kit/bin"
     ],
     "moduleCount": 99,
-    "totalLines": 83885,
+    "totalLines": 83920,
     "edgeCount": 282,
     "topLevelEdgeCount": 207,
     "lazyEdgeCount": 75,
@@ -7958,20 +7958,20 @@
         "lines": 2297
       },
       {
+        "path": "scripts/mc_gates.py",
+        "lines": 2224
+      },
+      {
         "path": "scripts/mc_push_broker.py",
         "lines": 2196
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 2194
+        "path": "kit/bin/mc-autoclear",
+        "lines": 2116
       },
       {
         "path": "kit/bin/mc-stallheal",
         "lines": 2112
-      },
-      {
-        "path": "kit/bin/mc-autoclear",
-        "lines": 2111
       },
       {
         "path": "scripts/mc-unblock",

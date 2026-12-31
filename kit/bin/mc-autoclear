@@ -529,6 +529,9 @@ def _gate_kind(it, note):
         g = mc_gates.gate_in_text(note)
         if not g and mc_gates.database_change(it.get("t")):  # "Run migration 0038 on production", with a note that says only "needs owner approval"
             return "database"
+        held = mc_gates.held_gate(note) if g else None
+        if held and (mc_gates.gate_in_text(mc_gates._own_note(note)) or ("",))[0] not in ("live-orders", "risk", "unknown"):
+            return held  # "owner/risk rule" and "record it: ... risk money" are words of the hold notice
         return g[0] if g and g[0] != "unknown" else ("" if risk in OWNER_GATE_RISKS else None)
     except Exception:
         return "" if risk in OWNER_GATE_RISKS else None
@@ -664,7 +667,9 @@ def r20(it, acts, now=None, started_s=0.0):
     # the card (🤖 line with Reverse) and apply_decisions releases it. When the bot does not (auto-decider off), its menu
     # is posted as before.
     # Owner 2026-12-24: a trading control or an unknown gate always stays his menu.
-    if kind in APPROVAL_KINDS and not block and mc_gates.gate_approvable(it) and mc_decisions.no_real_choice(note) and not _refused(it):
+    # Card gate-label-hold-note-risk-word: a hold notice with a gate that the card's risk does not name (it stands in its task file) stays his menu.
+    held = mc_gates.held_gate(note) and str(it.get("risk") or "").strip().lower() not in mc_gates.APPROVED_RISKS
+    if kind in APPROVAL_KINDS and not block and not held and mc_gates.gate_approvable(it) and mc_decisions.no_real_choice(note) and not _refused(it):
         menu = {"options": mc_decisions.approve_options(label), "gate": kind, "approve": True}
         return [("decisions", [iid, note, json.dumps([bullet]), head, json.dumps(menu, ensure_ascii=False)],
                  "R20 owner gate with no real choice: approved")]

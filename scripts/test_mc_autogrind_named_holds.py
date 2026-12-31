@@ -138,10 +138,10 @@ class TestLimitLines(Base):
         self.held(VH, self.LINE, "<!-- mc:limits v1 -->\n# Limits\n" + self.LINE + "\n# End\n<!-- /mc:limits -->")
 
     def test_long_lines_take_linear_time(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         for x in ("- Not in scope:" + " " * 190_000 + "x", "- Not in scope: " + "orders, " * 24_000 + "x", self.LINE + "\n# a\n" + "restart " * 24_000):
             AG.limit_line_cut(x, x)
-        self.assertLess(time.monotonic() - t0, 5)
+        self.assertLess(time.process_time() - t0, 5)
 
 
 class TestNamedText(Base):
@@ -282,13 +282,13 @@ class TestCheckAfterDeploy(Base):
                 self.assertEqual(self.rules(VH, n=n), [])
 
     def test_long_words_take_linear_time(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         for x in ("a" * 190_000, "xinstall-" * 20_000, "- " * 90_000, "start " * 30_000):
             self.rules(VH, lambda t: t + x)
             AG.note_adds_nothing(x, {"summary": x})
             AG.named_note_cut(x, HY)
         AG.note_adds_nothing("[waits until " * 14_000, {"summary": "x"})
-        self.assertLess(time.monotonic() - t0, 60)
+        self.assertLess(time.process_time() - t0, 60)
 
     def test_a_damaged_field_does_not_stop_the_run(self):
         for kw in ({"receipt": "²"}, {"rec": {**FIX["receipt"], "summary": 5, "until": 7}}, {"rec": {**FIX["receipt"], "tsMs": "x", "ts": None}}):

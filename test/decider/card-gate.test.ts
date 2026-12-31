@@ -174,6 +174,75 @@ print(json.dumps([a[0], it["gateSeen"], b[0]]))`;
     expect(JSON.parse(Bun.spawnSync(["python3", "-c", py], { cwd: ROOT }).stdout.toString())).toEqual(["money", ["money"], "money"]);
   });
 
+  // Card gate-label-hold-note-risk-word (2026-12-31): the notice of mc-spawn says "owner/risk rule" and "record it: mc field <id> risk money".
+  const queueHold = (gate: string, more = "") => `🛡️ mc-spawn queue did not start this sweep hand-off (sweep cap): autogrind's owner/risk rule holds it: ${gate}. Start it by hand (mc-spawn) only when that hold is wrong, or record the gate (mc field job-host.v2 risk <value>);${more} needs check`;
+  const parkHold = (label: string, risk: string) => `owner gate in a park note: ${label} (record it: mc field job-host.v2 risk ${risk})`;
+  const HELD = [["money", "money"], ["security", "secrets"], ["deletion", "destructive"], ["paid-cost", "paid-cost"], ["database", "destructive"]] as const;
+  const NEED = " The card field host could not be set to: rig.";
+
+  test("a card that mc-spawn held keeps an owner menu with the label of its own gate", () => {
+    for (const [gate, value] of HELD) {
+      const hold = parkHold(GATE_LABEL[gate]!, value);
+      for (const [note, risk, t] of [
+        [queueHold(hold), "", "Clean the old exports"], [queueHold(hold), value, "Clean the old exports"], [queueHold(hold), "", "Send orders to the title company"],
+        [queueHold(hold, NEED), "", "Clean the old exports"], [`[autogrind: skip rule held it 24+ h: ${hold}]`, value, "Clean the old exports"],
+      ] as const) {
+        const [q] = r20(note, risk, t) as [AskQuestion];
+        // "database" has the risk value of deletion: the notice names the right one.
+        expect([note, risk, t, q.gate, q.options[0], q.cardGate]).toEqual([note, risk, t, gate, `Approve: go ahead (owner gate: ${GATE_LABEL[gate]})`, undefined]);
+        expect(classifySet([q])).toMatchObject({ owner: true, gate });
+      }
+    }
+    // The gate stands only in the task file (its Risk: line): the notice has the short reason.
+    for (const gate of ["money", "paid-cost"] as const)
+      for (const [risk, more] of [["", ""], ["code", ""], ["", NEED], [gate, NEED]] as const) {
+        const [q] = r20(queueHold(`owner gate: ${GATE_LABEL[gate]}`, more), risk, "Clean the old exports") as [AskQuestion];
+        expect([gate, risk, more, q.gate, q.cardGate]).toEqual([gate, risk, more, gate, undefined]);
+        expect(classifySet([q])).toMatchObject({ owner: true, gate });
+      }
+  }, 30_000);
+
+  test("a held card that names a trading control keeps the trading label", () => {
+    const TRADING = /^(?:live-orders|trading|risk)$/, money = parkHold(GATE_LABEL.money!, "money");
+    for (const [note, risk, t, more] of [
+      [queueHold(parkHold(GATE_LABEL["live-orders"]!, "arming")), "", "Clean the old exports", {}],
+      [queueHold(parkHold(GATE_LABEL.risk!, "risk-settings")), "", "Clean the old exports", {}],
+      [queueHold(money), "", "Raise the daily loss limit", {}],
+      [queueHold(money), "money", "Clean the old exports", { stack: "vertex" }],
+      [queueHold(money), "", "Clean the old exports", { gateSeen: ["trading"] }],
+      [`${queueHold(money)} Then arm the node.`, "", "Clean the old exports", { task: "/nonexistent/t.md" }],
+      [queueHold(money, " The card field rigNeed could not be set to: the kill switch page."), "", "Clean the old exports", {}],
+      [queueHold(money).replace("(sweep cap)", "(arm the node)"), "", "Clean the old exports", {}],
+      // A failed card field keeps the hand-off text of a notice with another gate too.
+      [queueHold(`owner gate in a park note: ${GATE_LABEL.harness}`, " The card field rigNeed could not be set to: the signed-in Chrome.").replace("(sweep cap)", "(arm the node)"), "", "Clean the old exports", {}],
+      // The hint of another gate, and the same words outside the notice, are no hint.
+      [queueHold("owner gate in a park note: money movement (record it: mc field job-host.v2 risk arming)"), "", "Clean the old exports", {}],
+      [`${PAY} Record it: raise the risk.`, "", "Clean the old exports", {}],
+    ] as const) {
+      const [q] = r20(note, risk, t, more) as [AskQuestion];
+      expect([note, t, q.gate, q.cardGate]).toEqual([note, t, expect.stringMatching(TRADING), undefined]);
+      expect(classifySet([q]).owner).toBe(true);
+    }
+  }, 30_000);
+
+  test("mc keeps the gate of the hold notice on the card, not a trading mark; the next note does not lose it", () => {
+    const py = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
+out = []
+for n in json.loads(sys.argv[1]):
+    it = {"id": "job-host.v2", "t": "Clean the old exports", "n": n}
+    g.keep_gates(it); it["n"] = "Go on"
+    out.append([it.get("gateSeen"), g.approval_block(it)[0]])
+print(json.dumps(out))`;
+    const notes = [
+      ...HELD.map(([gate, value]) => queueHold(parkHold(GATE_LABEL[gate]!, value))), queueHold(`owner gate: ${GATE_LABEL.money}`, NEED),
+      // The other reasons with such a card field have no gate word of their own: the notice keeps the mark that it had.
+      queueHold("needs secrets/sign-in not on the rig", NEED), queueHold("owner gate in a park note: turning on real calls, texts or emails to the public", NEED),
+    ];
+    const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify(notes)], { cwd: ROOT });
+    const NO = (gate: string) => expect.arrayContaining([gate]); // "could not be set" also reads as a no of the owner, as before
+    expect(JSON.parse(r.stdout.toString())).toEqual([...HELD.map(([gate]) => [[gate], gate]), [NO("money"), "money"], [NO("risk"), "risk"], [NO("risk"), "risk"]]);
+  });
+
   test("title order words in a question, a decided line and a test cleanup", () => {
     for (const t of TITLE_TEXTS) expect([t, tradingGateInText(t)?.gate]).toEqual([t, "title-order"]);
     for (const t of REAL_ORDERS) expect([t, tradingGateInText(t)?.gate]).toEqual([t, expect.stringMatching(/^(?:live-orders|trading|risk)$/)]);

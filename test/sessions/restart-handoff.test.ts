@@ -539,7 +539,7 @@ describe("the pipeline was canceled", () => {
     git("update-ref", "refs/remotes/origin/main", b);
     exe("ci", `echo "$1 $2" >> ${dir}/ci.log\n[ "$2" = 0 ] && { echo "CI NOT GREEN: pipeline none (only an MR pipeline)"; exit 2; }\necho "CI GREEN"`);
     expect((await request(c, "job-c", fix()).done()).code).toBe(0);
-    expect(lines("ci.log")).toEqual([`${c} 0`, `${c} 3600`]);
+    expect(lines("ci.log")).toEqual([`${c} 0`, `${c} 7200`]);
     expect(lines("safe.log")).toEqual([`${c} 77 card=job-c pane=pane-job-c`]);
   });
 

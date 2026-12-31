@@ -545,7 +545,7 @@ class AffirmativeHardeningTests(unittest.TestCase):
 
 class ReDoSTimingTests(unittest.TestCase):
     def test_no_quadratic_backtracking(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         AG.GUARD_LINE.match("*" * 50_000 + "x")
         AG.GUARD_LINE.match("- " * 25_000 + "x")
         AG.OUT_OF_SCOPE_LINE.match("*" * 50_000 + "x")
@@ -567,7 +567,7 @@ class ReDoSTimingTests(unittest.TestCase):
         AG._sub_outside_limits_blocks((AG.LIMITS_OPEN + "x") * 2_000, lambda s: s)
         AG.affirmative("Do not arm, " + " ".join(["or", "arm"] * 3_000) + ".")
         AG._parse_neg_verb_item(" ".join(["or", "arm"] * 2_000), allow_bare_verb=False)
-        dt = time.monotonic() - t0
+        dt = time.process_time() - t0
         self.assertLess(dt, 0.5, f"Regex timing exceeded 0.5s: {dt:.3f}s")
 
 

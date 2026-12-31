@@ -286,9 +286,9 @@ finally:
     mc_release_store.is_released = _rel
 # Regex cost: a long sentence with "ssh" stays fast (anchored _NO_SSH_RE).
 import time  # noqa: E402
-t0 = time.time()
+t0 = time.process_time()
 mc_gates.mac_need_text({"t": "x", "n": ("word " * 4000) + "ssh to the Mac is blocked"})
-check("_NO_SSH_RE on 20k chars under 1 s", time.time() - t0 < 1.0, True)
+check("_NO_SSH_RE on 20k chars under 1 s", time.process_time() - t0 < 1.0, True)
 # Review round 3: a released ingest card that must change the Mac is still held; a time-held lessons card is not armable.
 ing_mac = card("ingm", "Install the OpenBB ingest wrapper on both hosts", risk="ingest-install", autostart="1")
 mc_release_store.is_released = lambda card, profile, home=None: True
@@ -598,14 +598,22 @@ for need in ("headless Chrome on the rig", "rig files: ~/.local/share/omp-integr
 for field, val in (("host", f"rig ({DESKTOP})"), ("boat", f"off ({DESKTOP})")):
     check(f"desktop need in the field {field}: held", skip(card("f-desk", "Check the invoice page", **{field: val})), DESKTOP_WHY)
 plain = card("h-desk", "Check the invoice page", "Read the date")
-started = time.monotonic()
+# CPU time, not wall clock: the CI host is loaded (load 39 broke main pipeline 4069). The tight limit is per text: one text costs
+# about 0.5 s, a quadratic pattern 2.2 s to over 100 s. The sum of the 90 calls is 7 s on an idle host and over 10 s on a busy one.
+slow, total = [], 0.0
 for bad in ("a-" * 50_000, "no " * 30_000, "chrome " * 15_000, "headless " * 12_000, "not a " * 17_000, "desktop " * 12_000, "signed in " * 10_000,
             "," * 100_000, "; " * 50_000, "(" * 100_000, ",(" * 50_000, "visible " * 12_000, "no " * 30_000 + "pay", "1" * 100_000, "1," * 50_000, "order " * 16_000, "add x " * 16_000, " " * 100_000, "\n" * 100_000, "settle " * 14_000, "desktop (" * 11_000, "install " * 12_000,
             "<!-- mc:limits " * 7_000, "; desktop: " * 10_000, "desktop: signed in " * 6_000, "use a " * 17_000, "no make the " * 9_000, "upgrade x " * 10_000, "no pay " * 14_000, "no " + "x " * 50_000):
+    cpu = time.process_time()
     mc_gates.card_needs_beyond_relay({"rigNeed": bad})
     mc_gates.card_needs_beyond_relay({"rigNeed": "signed-in chrome " + bad})
     mc_boat.named_rig_need(bad)
-check("100 KB of text costs under 10 s in total", time.monotonic() - started < 10, True)
+    cpu = time.process_time() - cpu
+    total += cpu
+    if cpu >= 2:
+        slow.append(f"{bad[:20]!r}: {cpu:.1f} s")
+check("each 100 KB text costs under 2 s of CPU", slow, [])
+check("all 100 KB texts cost under 30 s of CPU", total < 30, True)
 check("a guess of mc add keeps the job on the rig", mc_boat.named_rig_need(mc_boat.DESKTOP_GUESS), "desktop")
 queued = {"id": "q1", "card": "h-desk", "handoff": "x", "label": "x", "cwd": TMP, "task": ""}
 for row, want in (({}, True), ({"isolate": "autogrind"}, True), ({"isolate": "off"}, False), ({"rigNeed": "GPU"}, True)):

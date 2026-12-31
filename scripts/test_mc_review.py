@@ -58,10 +58,10 @@ ok(R.latest(["Agent review: 1111111", "fresh-context agent review: clean"]) == (
 ok(R.latest(["Agent review: 1111111", "Agent review: looks fine"]) == ("sha", "1111111"), "later bad line ignored")
 ok(R.latest(["Agent review: looks fine"])[0] == "bad", "only a bad line")
 import time
-_t0 = time.time()
+_t0 = time.process_time()
 R.reviews("Agent review: none (" + " " * 20000 + "x")
 R.check_body("Agent review: none (" + " " * 20000 + "x\n" + "agent review " * 5000, H40)
-ok(time.time() - _t0 < 1.0, "no polynomial backtracking on long lines")
+ok(time.process_time() - _t0 < 1.0, "no polynomial backtracking on long lines")
 ok(R.reviews("Agent review: none (     x      )")[0][0] == "bad", "padded short reason")
 ok(R.reviews("Agent review: " + "e" * 64) == [("sha", "e" * 64)], "SHA-256 object id")
 ok(R.check_body("Agent review: " + "e" * 64, "e" * 64)[0] == 0, "SHA-256 head")

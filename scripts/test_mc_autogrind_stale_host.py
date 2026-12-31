@@ -209,10 +209,10 @@ check("both scopes not found = absent", (AG.probes()["remote"]("remotevps", ["bu
 
 # 15. Large task texts stay fast (code blocks and spans are found once; fence membership by bisect).
 import time  # noqa: E402
-t0 = time.monotonic()
+t0 = time.process_time()
 for blob in ("```\n" * 50_000, "`x` " * 50_000, "Host: a-b\n" * 20_000, "```\nssh box1 x\n```\n" * 10_000):
     AG.ssh_command_hosts(blob)
-check("200 KB texts parse in < 10 s", time.monotonic() - t0 < 10, True)
+check("200 KB texts parse in < 10 s", time.process_time() - t0 < 10, True)
 
 # tool probe (2026-11-27): mc-isolate is the module scripts/mc_isolate.py, not a CLI; it is no "gone" tool.
 tool = AG.probes()["tool"]

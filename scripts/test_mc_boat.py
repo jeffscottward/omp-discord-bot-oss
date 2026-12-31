@@ -8754,9 +8754,9 @@ class TestRigGitlabTargetRoute(unittest.TestCase):
     def test_long_blank_runs_after_repo_are_fast(self):
         card = self._card(repo=self.bot)
         for blank in (" " * 50_000, "\n" * 2_000):
-            t0 = time.monotonic()
+            t0 = time.process_time()
             mc_boat._SECOND_REPO_VALUE_RE.search(f"Repo:{blank}x")
-            self.assertLess(time.monotonic() - t0, 2)
+            self.assertLess(time.process_time() - t0, 2)
 
     def test_repo_line_forms_name_the_second_project(self):
         for line in ("Repo: gitlab-rig:owner/other", "- Repo: `gitlab-rig:owner/other`", "**Repo:** gitlab-rig:owner/other.git",

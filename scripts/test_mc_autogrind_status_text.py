@@ -344,17 +344,17 @@ class Speed(unittest.TestCase):
         self.fast(err + "no Claude bundle from profile " + "a" * 40000)
 
     def fast(self, text):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         mca.status_cut(text)
-        self.assertLess(time.monotonic() - t0, 2.0, text[:40])
+        self.assertLess(time.process_time() - t0, 2.0, text[:40])
 
     def test_login_step_and_installed_command_are_linear(self):
         for text in ("Test one John Barbera style deal " * 1500, E2E * 200,
                      "the installed `~/.local/bin/mc " + "x " * 15000, "the installed " * 3000,
                      (RULE_FIRST + "\n") * 60, "A real sign-in or secret step must still hold. " * 700, RESTART[:60] * 500):
-            t0 = time.monotonic()
+            t0 = time.process_time()
             task_rules(text)
-            self.assertLess(time.monotonic() - t0, 3.0, text[:40])
+            self.assertLess(time.process_time() - t0, 3.0, text[:40])
 
 
 if __name__ == "__main__":

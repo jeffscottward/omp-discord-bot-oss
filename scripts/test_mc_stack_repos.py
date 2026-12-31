@@ -243,9 +243,9 @@ class StackRepoTest(StackRepoBase):
         self.assertTrue(S.same_project("exampleorgai/example-org-os.git", "ExampleOrgAltAI/example-org-os", ["ExampleOrgAI/example-org-os"]))
 
     def test_docs_check_is_fast_on_blank_lines(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         S.docs_only({"t": "County pull", "n": "\n" * 20000})
-        self.assertLess(time.monotonic() - t0, 8.0)  # a quadratic scan takes minutes; CI hosts are loaded
+        self.assertLess(time.process_time() - t0, 8.0)  # a quadratic scan takes minutes; CPU time: CI hosts are loaded
 
     def test_catalog_keeps_an_unrelated_repo_with_a_common_name(self):
         catalog = MR.discover_local_repos(self.root, self.home) + [{"source": "machine", "slug": "docs", "remote_slug": ""}]
@@ -473,9 +473,9 @@ class StackRepoTest(StackRepoBase):
         for text in ("not the " * 20000, "like " * 30000, ", like" * 20000, "unless " * 20000, "example org " * 10000, "or , " * 20000,
                      " " * 100000 + "x", "docs or " * 5000, "/" * 4000, "./" * 2000, "e.g. " * 20000, ". " * 50000):
             with self.subTest(text=text[:8]):
-                t0 = time.monotonic()
+                t0 = time.process_time()
                 self.answer(text)
-                self.assertLess(time.monotonic() - t0, 8.0)
+                self.assertLess(time.process_time() - t0, 8.0)
 
     def test_load_ignores_bad_files(self):
         self.assertEqual(S.load(os.path.join(self.home, "none.json")), {})
@@ -791,14 +791,14 @@ class StackRepoTest(StackRepoBase):
                      "github" + " " * 100000 + "x", "github " * 14000, "a-b" * 30000, "a-" * 50000 + "#1", "https://github.com/a/b " * 4000, "mc-spawn: tab " * 14000,
                      "example-org-os " + "lead 12345 ok " * 3500 + "\n- row 1" * 6000, "x: " * 30000, "a/b " * 25000, "a/b\n" * 25000):
             with self.subTest(blob=blob[:6]):
-                t0 = time.monotonic()
+                t0 = time.process_time()
                 S.names_a_repo(blob, {"exampleorgaltai"})
                 S.rules_out(blob, {"example-org-os", "os", "docs"})
                 for linked in (True, False):
                     S.drop_host_words(blob, linked)
                 mc_autogrind_repo.SPAWN_NOTE.sub(" ", blob)
                 S.plain_links(blob, {"/x": "exampleorgaltai/example-org-os"}, ("exampleorgai/example-org-os",))
-                self.assertLess(time.monotonic() - t0, 8.0)  # a quadratic scan takes minutes; CI hosts are loaded
+                self.assertLess(time.process_time() - t0, 8.0)  # a quadratic scan takes minutes; CPU time: CI hosts are loaded
 
     @unittest.skipUnless(os.path.exists(S.DEFAULTS_FILE), "the public export has no stack-default-repos.json")
     def test_shipped_config(self):

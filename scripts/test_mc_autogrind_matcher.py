@@ -414,7 +414,7 @@ class RailTaxonomyTests(unittest.TestCase):
 
 class MatcherReDoSTests(unittest.TestCase):
     def test_redos_timing_bounds(self):
-        t0 = time.monotonic()
+        t0 = time.process_time()
         AG.TRADING_ACTION.search("fill " + "a " * 25_000 + "x")
         AG.TRADING_ACTION.search("fill/" + "a/" * 25_000 + "x")
         AG.TRADING_ORDERS.search("arm " + "a " * 25_000 + "x")
@@ -430,7 +430,7 @@ class MatcherReDoSTests(unittest.TestCase):
         AG._strip_rail_taxonomy("reviewing the safety rails (" + "orders, " * 10_000 + ")")
         AG.strip_limits_and_rails_lines((AG.LIMITS_OPEN + "x") * 5_000)
         AG.strip_limits_block((AG.LIMITS_OPEN + "x") * 5_000)
-        elapsed = time.monotonic() - t0
+        elapsed = time.process_time() - t0
         self.assertLess(elapsed, 0.5, f"ReDoS timing budget exceeded: {elapsed:.3f}s")
 
 

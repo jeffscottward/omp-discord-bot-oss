@@ -67,7 +67,7 @@ notify_cmd() { if [ -n "$NOTIFY" ]; then $NOTIFY "$@"; else bun "$SELF_DIR/notif
 # keeps it, so two installs never overlap. ci_cmd is always called in $( ).
 ci_cmd() { exec 9>&-; if [ -n "${OMP_RESTART_CI:-}" ]; then $OMP_RESTART_CI "$@"; else "$SELF_DIR/ci-green.sh" "$@"; fi; }
 MAINREF="${OMP_RESTART_MAIN_REF:-origin/main}"
-CI_WAIT="${OMP_RESTART_CI_WAIT:-3600}"  # a main pipeline took 28.5 to 32 min on 2026-12-28, so 1800 s gave up just before it was green
+CI_WAIT="${OMP_RESTART_CI_WAIT:-7200}"  # includes the runner queue: pipeline 4082 (2026-12-31) waited 29 min and ran 48 min, so 3600 s gave up on a green commit
 DRAIN_AFTER="${OMP_RESTART_DRAIN_AFTER:-0}"
 GIVE_UP_AFTER_DEFAULT=7200  # 2 h of a busy bot, then the pending restart is abandoned
 GIVE_UP_AFTER="${OMP_RESTART_GIVE_UP_AFTER:-$GIVE_UP_AFTER_DEFAULT}"
@@ -238,13 +238,15 @@ fix_words() {
   else echo "Fixing it: the job that queued this restart fixes it and re-queues the restart."; fi
 }
 clear_state() { [ "$keep_state" = 1 ] || [ -z "$STATE" ] || rm -f "$STATE"; }
+# The waiter is no job pane: with the HERDR_PANE_ID of the job that queued it, `mc add` refuses the card (fix on the spot).
+# `mc get` prints null and exits 0 for an unknown card, so only its id proves that the card exists.
 open_fix() {
   [ -n "$FIXCMD" ] || return 0
   local id="restart-fix-${GATED:0:7}"
-  $FIXCMD add "$id" planned discord "Fix bot restart checks at ${GATED:0:7}: $1" -- \
+  env -u HERDR_PANE_ID $FIXCMD add "$id" planned discord "Fix bot restart checks at ${GATED:0:7}: $1" -- \
     "Repo: ~/Github/tools/omp-discord-bot. restart-when-idle.sh skipped the restart: $1. Fix it on main, push origin main, then queue ~/.local/share/omp-discord-bot-live/current/scripts/restart-when-idle.sh again." >/dev/null 2>&1 || true
-  $FIXCMD field "$id" priority p1 >/dev/null 2>&1 || true
-  $FIXCMD get "$id" >/dev/null 2>&1 && echo "$id"
+  env -u HERDR_PANE_ID $FIXCMD field "$id" priority p1 >/dev/null 2>&1 || true
+  $FIXCMD get "$id" 2>/dev/null | jq -e --arg id "$id" '.id == $id' >/dev/null 2>&1 && echo "$id"
 }
 save_request() {
   local f; f="$REQ_DIR/$(date +%s%N)-$$.json"
