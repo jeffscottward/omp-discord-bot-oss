@@ -214,5 +214,103 @@ class TestMenusAndStart(unittest.TestCase):
                 self.assertEqual("to the public is the owner's tap" in pathlib.Path(p).read_text(encoding="utf-8"), want)
 
 
+LIVE = ("RemoteVPS", "IBKR", "IB gateway", "ibgateway", "market-watch-bot", "nautilus_trader", "the order bridge", "exec-node")
+
+
+class TestTradingLimitsBlock(unittest.TestCase):
+    """Card mc-trading-limits-vertex-only (owner 2026-12-31): the limits block goes to trading work and to unknown jobs only."""
+
+    def test_who_gets_the_block(self):
+        gh = os.path.expanduser("~/Github")
+        qvps = "Restart the unit on RemoteVPS."
+        for want, it, text, stack, folder in (
+                (False, FORM, FORM["task"], "example-org", OS),
+                (False, {"id": "gr-x"}, "", None, ""),  # by its ID
+                (False, {"id": "x"}, "Repo: ~/Github/example-org/os\n", None, ""),  # by the repository of the task file
+                (False, {}, "", None, OS),  # no card: by the folder
+                (False, {"id": "x", "stack": "infra"}, "", "infra", f"{gh}/tools/omp-discord-bot"),
+                (False, {"id": "x", "area": "Dashboard: tiles"}, "", None, ""),
+                (False, {**FORM, "risk": "orders"}, "Risk: arming\n", "example-org", OS),  # trading_exempt: gr-no-trading-gates
+                (True, {**FORM, "n": qvps}, "", "example-org", OS),
+                (True, {"id": "x", "stack": "vertex"}, "", None, ""),
+                (True, {"id": "x", "stack": "vertex-ui"}, "", None, ""),
+                (True, {"id": "x", "area": "trading"}, "", None, ""),
+                (True, {"id": "x", "stack": "ai-trade-hawk"}, "", None, ""),
+                (True, {"id": "x", "stack": "infra"}, "", "vertex", ""),  # the stack mc-spawn picked
+                (True, {"id": "x", "stack": "infra"}, "", "infra", f"{gh}/trading/market-watch-bot"),
+                (True, {"id": "x", "stack": "infra"}, "Repo: ~/Github/trading/roth-bot\n", "infra", ""),
+                (True, FORM, "", "example-org", f"{gh}/trading/market-watch-bot"),
+                (True, {"id": "x", "stack": "infra"}, qvps, "infra", ""),
+                *((True, {"id": "x", "stack": "infra", "n": f"Plan:\n{h} is down"}, "", "infra", "") for h in LIVE),
+                *((True, {"id": "x", "stack": "infra"}, f"Restart {h}.", "infra", "") for h in LIVE),
+                (False, FORM, "Hard limits: no IB gateway restart.", "example-org", OS),
+                (True, {"id": "x", "stack": "infra", "risk": "orders"}, "", "example-org", ""),  # a guessed stack exempts nothing
+                (True, {"id": "x", "area": "General: chores"}, "", None, ""),
+                *((True, {"id": "x", "stack": "infra", "risk": r}, "", "infra", "") for r in sorted(mc_gates.TRADING_RISKS)),
+                *((True, {"id": "x", "stack": "infra"}, f"# T\n{line}\n", "infra", "")
+                  for line in ("Risk: orders", "**Risk**: `arming`", "- Risk: engine-deploy", "Risk: risk-settings (caps)",
+                               "+ Risk: orders", "1. Risk: orders", "## Risk: orders", "`Risk:` orders", "| Risk: orders |", "| Risk | orders |")),
+                (True, {"id": "x"}, "", "meta-dev", ""),  # a guessed stack is no classification
+                (True, {"id": "x", "stack": "chief"}, "", "meta-dev", ""),
+                (True, {}, "", "infra", ""),
+                (True, None, None, None, None)):
+            with self.subTest(it=it, text=text, stack=stack, folder=folder):
+                self.assertEqual(mc_gates.limits_apply(it, text, stack, folder)[0], want)
+
+    def test_a_real_brief_of_a_example_org_deploy(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(AG, "MCDIR", d):
+            os.makedirs(os.path.join(d, "tasks"))
+            card = {**FORM, "s": "planned", "risk": "service-deploy", "task": None}
+            for more, want in (("", False), ("Then restart it on RemoteVPS.\n", True)):
+                text = pathlib.Path(AG.write_brief(card, "example-org", "x.md", "Flow: full\n" + more)).read_text(encoding="utf-8")
+                self.assertIn("no RemoteVPS restart or deploy", text)
+                # resume_task copies the brief into the resume file of a Boat or Mac job; mc-spawn reads both
+                for t in (text, text + "\n---\n# Resume\n\n## Original task\n\n" + text, "# Resume\n\n## Original task\n" + text):
+                    self.assertEqual(mc_gates.limits_apply(card, t, "example-org", OS)[0], want)
+
+    def test_template_lines_are_no_trading_words(self):
+        for f in ("kit/dashboard/docs/task-template.md", "config/autogrind-task-template.md"):
+            path = ROOT / f
+            if path.exists():  # the second one is not in the public export
+                text = path.read_text(encoding="utf-8").replace("<card-id>", "gr-x")
+                text = "\n".join(x for x in text.split("\n") if not x.startswith(("Risk:", "Deploy:")))  # filled in by the author
+                self.assertEqual(mc_gates.limits_apply({"id": "gr-x", "stack": "example-org"}, text, None, OS), (False, "Example Org work"), f)
+
+    def test_the_shared_facts_do_not_change_is_example_org(self):
+        self.assertTrue(mc_gates.is_example_org({"id": "gr-x", "stack": "ai-trade-hawk"}))
+        self.assertTrue(mc_gates.is_example_org(None, "Repo: ~/Github/example-org/os\n"))
+
+    def test_block_text(self):
+        put, blk = AG.set_limits_block, AG.limits_block()
+        edited = blk.replace("owner decisions", "owner decisions, except today")
+        old = blk.replace("mc:limits", "fm:limits")  # old-name-ok: a task file from before the rename
+        for text, off, on in (
+                ("A\n\n" + blk + "\n\nB\n", "A\n\nB\n", None),
+                ("- Rule. " + blk + "\n- Next\n", "- Rule.\n- Next\n", None),
+                ("A\n" + blk + " tail\n", "A\n tail\n", None),
+                ("A\n" + blk.replace(" never place", "\nnever place") + "\nB\n", "A\nB\n", None),
+                ("A\r\n" + blk.replace("\n", "\r\n") + "\r\nB\r\n", "A\r\nB\r\n", None),
+                (old + "\nB\n", "B\n", None),
+                (blk + "\nA\n" + old + "\nB\n", "A\nB\n", blk + "\nA\nB\n"),
+                (edited + "\nB\n", None, "\n" + blk + "\n\n" + edited + "\nB\n"),
+                ("A\nThe marker " + AG.LIMITS_OPEN + " starts it.\n", None, "A\n\n" + blk + "\n\nThe marker " + AG.LIMITS_OPEN + " starts it.\n"),
+                (edited + "\n" + blk + "\nB\n", edited + "\nB\n", None),
+                ("A\n" + AG.LIMITS_OPEN + "\nB\n", None, "A\n\n" + blk + "\n\n" + AG.LIMITS_OPEN + "\nB\n"),
+                ("A", None, "A\n\n" + blk + "\n")):
+            with self.subTest(text=text):
+                self.assertEqual(put(text, False), text if off is None else off)
+                self.assertEqual(put(text, True), text if on is None else on)
+                self.assertEqual(put(put(text, True), True), put(text, True))
+                self.assertEqual(len(AG._limits_spans(put(text, True))), 1)
+
+    def test_linear_time(self):
+        start = time.monotonic()
+        for text in (AG.LIMITS_OPEN * 20_000, AG.limits_block() * 2_000, (AG.limits_block() + " " * 200) * 2_000, "## Original task\n# Auto-started: x\n" * 5_000):
+            mc_gates.limits_apply({"id": "gr-x"}, text)
+            AG.set_limits_block(text, True)
+            AG.set_limits_block(text, False)
+        self.assertLess(time.monotonic() - start, 5)
+
+
 if __name__ == "__main__":
     unittest.main()

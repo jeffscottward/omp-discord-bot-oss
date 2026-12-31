@@ -7857,11 +7857,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 97,
-    "totalLines": 83453,
-    "edgeCount": 275,
-    "topLevelEdgeCount": 204,
-    "lazyEdgeCount": 71,
+    "moduleCount": 98,
+    "totalLines": 83623,
+    "edgeCount": 279,
+    "topLevelEdgeCount": 205,
+    "lazyEdgeCount": 74,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7918,6 +7918,10 @@
         "lines": 2196
       },
       {
+        "path": "scripts/mc_gates.py",
+        "lines": 2128
+      },
+      {
         "path": "kit/bin/mc-autoclear",
         "lines": 2109
       },
@@ -7926,16 +7930,12 @@
         "lines": 2108
       },
       {
-        "path": "scripts/mc_gates.py",
-        "lines": 2085
-      },
-      {
         "path": "scripts/mc-unblock",
         "lines": 1942
       },
       {
         "path": "scripts/mc_autogrind_text.py",
-        "lines": 1899
+        "lines": 1919
       },
       {
         "path": "scripts/mc-harness-evals",
@@ -7971,7 +7971,7 @@
       },
       {
         "path": "scripts/mc-spawn",
-        "lines": 1545
+        "lines": 1549
       },
       {
         "path": "scripts/mc-audit",

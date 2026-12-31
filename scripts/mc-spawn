@@ -31,7 +31,7 @@ Start a side session:
        (AGENTS.md "Start side sessions from their Discord channel"). Log: ~/.local/state/mc-spawn/mc-spawn.log.
        No channel in time (category full, rate limit; owner 2026-10-28): it posts the job in its stack thread with a
        ❌ Stop button for the pane and alerts Chief (bot /stack-job). Never silent.
-    Prints one JSON line: {label, tab, pane, cwd, worktree, branch, base, reason, stack}.
+    Prints one JSON line: {label, tab, pane, cwd, worktree, branch, base, reason, stack, limits (scripts/mc_spawn_limits.py)}.
     Refuses (exit 5, nothing created) while agent work is paused (omp-maintenance pause; card omp-pause-button).
     Refuses (exit 9, nothing created) when DIR's origin is archived on GitHub and no mc.liveCheckout is set (above).
     Workspace overflow (owner 2026-11-20, card fm-spawn-workspace-overflow): the tab cap (MC_SPAWN_MAX_TABS, default
@@ -330,6 +330,7 @@ import mc_spawn_fresh as _sp_fresh  # noqa: E402
 import mc_spawn_deps as _sp_deps  # noqa: E402
 import mc_spawn_workspace as _sp_workspace  # noqa: E402
 import mc_spawn_lanes as _sp_lanes  # noqa: E402
+import mc_spawn_limits as _sp_limits  # noqa: E402
 import mc_spawn_queue as _sp_queue  # noqa: E402
 
 for _sp_mod in (_sp_models, _sp_git, _sp_fresh, _sp_deps, _sp_workspace, _sp_lanes, _sp_queue):
@@ -927,6 +928,7 @@ def spawn(args):
                 fresh_info["failure_note"], fresh_info["keep_tests"],
             ),
         }
+    out["limits"] = _sp_limits.plan(task, card_obj or {"id": args.card}, full_task_text, stack, repo_cwd, deps=_DEPS)
     e2big_info = None
     ctx_cwd = None
     est_prompt_bytes = 0
@@ -965,6 +967,8 @@ def spawn(args):
         return 0
     if not ws:
         sys.exit("mc-spawn: no Herdr workspace found")
+    if (text := _sp_limits.apply(args, task, card_obj or {"id": args.card}, text, out["limits"], deps=_DEPS)) is None:
+        return 5
     # Card model-fable-vertex-only: vertex/vertex-ui jobs start on Fable 5.2 (Opus when its week is used up or the live
     # Fable probe fails, card fable-429-spawn-fallback) with the saved-resets overlay; ~/.bashrc's OMP autostart
     # appends OMP_AUTOSTART_ARGS to `omp`. Picked before the worktree exists, so a slow probe leaves nothing behind.

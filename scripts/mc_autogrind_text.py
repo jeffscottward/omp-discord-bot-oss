@@ -678,31 +678,51 @@ def on_task_note_copy(cut, text):
         return text or ""
     return _TASK_NOTE_COPY.sub(lambda m: m.group(1) + cut(m.group(2)), text, count=1)
 
+def _limits_spans(text):
+    """[(start, end)] of the canonical, unmodified limits blocks in `text`, in strictly linear O(N) time. new_limits() keeps the
+    length, so the offsets also fit a text with the markers from before the rename."""
+    s, spans, pos = new_limits(text), [], 0
+    while (a := s.find(LIMITS_OPEN, pos)) != -1 and (b := s.find(LIMITS_CLOSE, a + len(LIMITS_OPEN))) != -1:
+        pos = b + len(LIMITS_CLOSE)
+        if _is_limits(s[a + len(LIMITS_OPEN):b]):
+            spans.append((a, pos))
+    return spans
+
 def strip_limits_block(raw):
     """Remove only canonical, unmodified `<!-- mc:limits v1 -->` blocks in strictly linear O(N) time."""
     s = new_limits(raw)
-    if LIMITS_OPEN not in s or LIMITS_CLOSE not in s:
-        return s
     out, pos = [], 0
-    open_len, close_len = len(LIMITS_OPEN), len(LIMITS_CLOSE)
-    while pos < len(s):
-        open_idx = s.find(LIMITS_OPEN, pos)
-        if open_idx == -1:
-            out.append(s[pos:])
-            break
-        close_idx = s.find(LIMITS_CLOSE, open_idx + open_len)
-        if close_idx == -1:
-            out.append(s[pos:])
-            break
-        end_idx = close_idx + close_len
-        body = s[open_idx + open_len:close_idx]
-        if _is_limits(body):
-            out.append(s[pos:open_idx])
-            out.append(" ¦ ")
-        else:
-            out.append(s[pos:end_idx])
-        pos = end_idx
-    return "".join(out)
+    for a, b in _limits_spans(s):
+        out += [s[pos:a], " ¦ "]
+        pos = b
+    return "".join([*out, s[pos:]])
+
+def set_limits_block(text, on):
+    """A task file text with exactly one canonical limits block (`on`) or with none (card mc-trading-limits-vertex-only). An edited
+    block always stays and does not count as canonical. A text that needs no change comes back as it is."""
+    text = text or ""
+    spans = _limits_spans(text)
+    if on and not spans:
+        # Before the first marker: an edited block that has no end would swallow a block behind it.
+        at = new_limits(text).find(LIMITS_OPEN)
+        if at != -1:
+            at = text.rfind("\n", 0, at) + 1
+            return text[:at] + "\n" + limits_block() + "\n\n" + text[at:]
+        return text + ("" if not text or text.endswith("\n") else "\n") + "\n" + limits_block() + "\n"
+    out, pos = [], 0
+    for a, b in spans[1 if on else 0:]:
+        head, end = text[pos:a].rstrip(" \t"), b
+        while end < len(text) and text[end] in " \t\r":
+            end += 1
+        if end < len(text) and text[end] != "\n":  # more words behind the block on its last line
+            head, end = text[pos:a], b
+        elif end < len(text) and (not head or head.endswith("\n")):  # the block has its lines alone: they go too
+            end += 1
+            if (not head or head.endswith("\n\n")) and text[end:end + 1] == "\n":
+                end += 1  # one blank line is enough
+        out.append(head)
+        pos = end
+    return "".join([*out, text[pos:]])
 
 def _sub_outside_limits_blocks(text, fn):
     """Apply `fn` strictly to segments outside any remaining (tampered or unclosed) `LIMITS_OPEN`..`LIMITS_CLOSE` spans
@@ -1895,5 +1915,5 @@ SECRETS = re.compile(r"\b(secret keys?|secrets? (to|in|into) (the )?\.?env|\.env
 
 QVPS = re.compile(r"\bremote-?vps\b|\bvertex-(history|web)\b", re.I)  # RemoteVPS host and its non-engine services
 
-_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'limit_line_cut', 'NAMED_TEXT', 'named_note_cut', 'named_text_cut', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'INSTALLED_RESTART_STEP', 'INSTALLED_CMD_CHECK', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'login_error_cut', 'status_cut', 'on_task_note_copy', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'that_choice_cut', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
+_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'limit_line_cut', 'NAMED_TEXT', 'named_note_cut', 'named_text_cut', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'INSTALLED_RESTART_STEP', 'INSTALLED_CMD_CHECK', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'login_error_cut', 'status_cut', 'on_task_note_copy', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'that_choice_cut', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_limits_spans', 'set_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
 _STATEFUL_EXPORTS = ()

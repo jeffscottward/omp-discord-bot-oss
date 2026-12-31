@@ -134,8 +134,8 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 97 (83453 lines)
-- **Internal import edges:** 275 (204 top-level, 71 lazy)
+- **Python modules (deduped):** 98 (83623 lines)
+- **Internal import edges:** 279 (205 top-level, 74 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
 - **Python files > 500 lines:** 49
@@ -158,11 +158,11 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc-boat-worker` | 2396 |
 | `scripts/mc_missing_repo.py` | 2297 |
 | `scripts/mc_push_broker.py` | 2196 |
+| `scripts/mc_gates.py` | 2128 |
 | `kit/bin/mc-autoclear` | 2109 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `scripts/mc_gates.py` | 2085 |
 | `scripts/mc-unblock` | 1942 |
-| `scripts/mc_autogrind_text.py` | 1899 |
+| `scripts/mc_autogrind_text.py` | 1919 |
 | `scripts/mc-harness-evals` | 1809 |
 | `kit/bin/mc_prguard.py` | 1791 |
 | `kit/bin/mc_orphans.py` | 1625 |

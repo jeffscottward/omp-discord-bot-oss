@@ -9,7 +9,7 @@ Card fm-spawn-late-omp-start (2026-12-28): when the omp process itself came too 
 OMP and no prompt, and the job was not queued again (class LateOmp).
 
 Run: python3 scripts/test_mc_spawn_prompt.py"""
-import atexit, json, os, shutil, subprocess, sys, tempfile, time, types, unittest
+import atexit, json, os, shutil, subprocess, sys, tempfile, time, types, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = os.path.realpath(tempfile.mkdtemp(prefix="mc-spawn-prompt-test-"))
@@ -76,19 +76,26 @@ sys.exit(m.main())
 '''
 
 
+sys.path.insert(0, HERE)
+import mc_autogrind_text  # noqa: E402
+
+BLOCK = mc_autogrind_text.limits_block()
+
+
 class SpawnCase(unittest.TestCase):
     def spawn(self, mode, *extra, worktree=False, omp_wait="5", card=True, claims="", item=None,
-              meanwhile=None, coord=None):
+              meanwhile=None, coord=None, folder="repo", task=""):
         """Run mc-spawn for one card. Returns (process, herdr calls, mc calls); self.dir is its test folder. `item` =
-        fields of the card in items.json, `meanwhile` = its fields from the tab create on, `coord` = coord.json before."""
+        fields of the card in items.json, `meanwhile` = its fields from the tab create on, `coord` = coord.json before.
+        `folder` = the repository folder, `task` = more text of the task file."""
         d = self.dir = tempfile.mkdtemp(dir=TMP)
         items = lambda f: json.dumps({"items": [{"id": "card-x", "t": "T", **f}] if f else []})  # noqa: E731
         git = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
                "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-        repo = os.path.join(d, "repo")
+        repo = os.path.join(d, folder)
         for cmd in (["init", "-q", "-b", "main", repo], ["-C", repo, "commit", "-q", "--allow-empty", "-m", "c1"]):
             subprocess.run(["git", *cmd], check=True, env=git)
-        files = {"task.md": "# T\nFlow: short\n" + (f"Claims: {claims}\n" if claims else "") + "## Acceptance check\n- ok\n", "driver.py": DRIVER, "herdr": FAKE_HERDR,
+        files = {"task.md": "# T\nFlow: short\n" + (f"Claims: {claims}\n" if claims else "") + "## Acceptance check\n- ok\n" + task, "driver.py": DRIVER, "herdr": FAKE_HERDR,
                  "omp.yml": "modelRoles:\n  default: anthropic/claude-opus-5-5\n", "items.json": items(item),
                  **({"meanwhile.json": items(meanwhile)} if meanwhile else {}),
                  **({"coord.json": json.dumps(coord)} if coord else {}),
@@ -340,6 +347,148 @@ class LateOmp(SpawnCase):
         p, herdr, _ = self.spawn("gone", omp_wait="1")
         self.assertEqual(p.returncode, 6, p.stderr)
         self.assert_undone(p, herdr)
+
+
+class TradingLimits(SpawnCase):
+    """Card mc-trading-limits-vertex-only: a start gives the task file one trading limits block, or takes it out."""
+    GR = {"id": "gr-x", "stack": "example-org"}
+
+    def read(self, name="task.md"):
+        with open(os.path.join(self.dir, name), encoding="utf-8") as f:
+            return f.read()
+
+    def again(self, task, *extra):
+        with open(os.path.join(self.dir, "items.json"), encoding="utf-8") as f:
+            card = json.load(f)["items"][0]["id"]
+        return subprocess.run([*self.cmd, "--card", card, *extra, "--task", task], capture_output=True, text=True, env=self.env, timeout=60)
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def start(self, item, *extra, **kw):
+        p, _, _ = self.spawn("ok", "--card", item.get("id", "card-x"), *extra, item=item, **kw)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1])["limits"]
+
+    def test_real_starts(self):
+        two = f"\n{BLOCK}\nmore\n{BLOCK}\n"
+        for want, item, kw, block in (
+                (0, self.GR, {}, two), (0, {"stack": "infra"}, {}, two), (1, {"stack": "vertex"}, {}, ""), (1, {"stack": "vertex"}, {}, two),
+                (1, {"stack": "infra"}, {"folder": "trading/bot"}, ""), (1, {"stack": "infra", "risk": "orders"}, {}, ""), (1, {}, {}, ""), (1, {"t": "T"}, {}, "")):
+            with self.subTest(item=item, kw=kw, blocks=block.count(BLOCK)):
+                got = self.start(item, **kw, task=block)
+                self.assertEqual((got["block"], self.read().count(BLOCK)), (bool(want), want), got)
+                self.assertEqual([f for f in os.listdir(self.dir) if f.startswith(".limits-")], [])
+
+    def test_edited_block_stays(self):
+        edited = BLOCK.replace("owner decisions", "owner decisions, except today")
+        self.start(self.GR, task=edited + "\n")
+        self.assertIn(edited, self.read())
+
+    def test_dry_run_writes_nothing(self):
+        for item, block, change in ((self.GR, BLOCK, "remove"), ({"stack": "vertex"}, "", "add"), (self.GR, "", "keep")):
+            got = self.start(item, "--dry-run", task=block)
+            self.assertEqual((got["block"], got["change"]), (item is not self.GR, change))
+            self.assertEqual(self.read().count(BLOCK), 1 if block else 0)
+
+    def test_the_original_task_files_follow(self):
+        self.start(self.GR, "--dry-run")
+        good = "# T\nFlow: short\n\n" + BLOCK + "\n\n## Acceptance check\n- ok\n"
+        first, own = self.write("first.md", good), self.write("tasks/gr-x-task.md", good)
+        resume = self.write("state/resume/gr-x.md", f"Original task file: `{first}`\n" + good)
+        p = self.again(resume)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for path in (resume, first, own):
+            self.assertNotIn(BLOCK, self.read(path), path)
+
+    def test_one_decision_for_all_files(self):
+        """A file that names trading work keeps its block, and then the start gets one too."""
+        lint = "\nFlow: short\n## Acceptance check\n- ok\n"
+        for name in ("first.md", "tasks/gr-x-task.md"):
+            self.start(self.GR, "--dry-run")
+            other = self.write(name, "Repo: ~/Github/trading/bot" + lint)
+            resume = self.write("state/resume/gr-x.md", f"Original task file: `{self.dir}/first.md`" + lint)
+            self.assertEqual(self.again(resume).returncode, 0)
+            self.assertEqual([self.read(x).count(BLOCK) for x in (resume, other)], [1, 1], name)
+
+    def test_the_worktree_name_is_no_evidence(self):
+        self.start(self.GR, "--dry-run")
+        wt = self.dir + "/repo-wt-vertex-x"
+        subprocess.run(["git", "-C", self.dir + "/repo", "worktree", "add", "-q", wt], check=True)
+        p = self.again(self.dir + "/task.md", "--dry-run", "--cwd", wt)
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["limits"]["why"], "Example Org work")
+
+    def test_a_file_that_changes_meanwhile(self):
+        self.start(self.GR, "--dry-run")
+        path = self.write("live.md", "Flow: short\n## Acceptance check\n- ok\n" + BLOCK + "\n")
+        import mc_spawn_limits
+        real, seen = mc_autogrind_text.set_limits_block, []
+        def edit(text, on):  # another program adds a line between the read and the replace
+            if not seen:
+                self.write("live.md", text + "new line\n")
+            seen.append(text)
+            return real(text, on)
+        with unittest.mock.patch.object(mc_autogrind_text, "set_limits_block", edit):
+            self.assertEqual(mc_spawn_limits.sync(path, False), "remove")
+        self.assertEqual(self.read("live.md"), "Flow: short\n## Acceptance check\n- ok\nnew line\n")
+        for text in ("", "TOKEN=x\n"):  # emptied for a rewrite, or no task file any more
+            self.write("live.md", text)
+            self.assertRaises(ValueError, mc_spawn_limits.sync, path, True)
+            self.assertEqual(self.read("live.md"), text)
+        os.symlink(self.dir + "/task.md", self.dir + "/link.md")
+        self.assertRaises(OSError, mc_spawn_limits.sync, self.dir + "/link.md", True)
+
+    def test_a_byte_that_is_no_utf8_stays(self):
+        self.start({"stack": "vertex"}, "--dry-run")
+        path = self.write("task.md", "# T\nFlow: short\n## Acceptance check\n- ok\n")
+        with open(path, "ab") as f:
+            f.write(b"caf\xe9\n")
+        self.assertEqual(self.again(path).returncode, 0)
+        with open(path, "rb") as f:
+            got = f.read()
+        self.assertEqual((got.count(b"caf\xe9\n"), got.count(BLOCK.encode())), (1, 1))
+
+    def test_a_named_file_that_is_no_task_file_stays(self):
+        self.start({"stack": "vertex"}, "--dry-run")
+        other = self.write("notes.md", "secret notes\n")
+        p = self.again(self.write("state/resume/x.md", f"Original task file: `{other}`\nFlow: short\n## Acceptance check\n- ok\n"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.read("notes.md"), "secret notes\n")
+
+    def test_a_fresh_boat_attempt_gets_the_changed_text(self):
+        for item, block, want in ((self.GR, BLOCK, 0), ({}, "", 1)):  # a job with a trading risk never runs on Boat
+            cid = item.get("id", "card-x")
+            self.start(item, "--dry-run", task=block)
+            subprocess.run(["git", "-C", self.dir + "/repo", "remote", "add", "origin", "https://github.com/owner/no-such-test-repo.git"], check=True)
+            # the last options win; only this start may use Boat, and the fake Herdr never runs its worker
+            cmd = [x for x in self.cmd if x not in ("--no-worktree", "--rig-need", "Herdr")]
+            p = subprocess.run([*cmd, "--card", cid, "--fresh-attempt", cid, "--prior-branch", "main", "--failure-note", "n", "--base", "main",
+                                "--boat", "base"], capture_output=True, text=True, timeout=60,
+                               env={**self.env, "HTTPS_PROXY": "http://127.0.0.1:1"})  # no network
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1]).get("mode"), "boat", p.stdout)
+            new = os.listdir(self.dir + "/state/fresh-tasks")
+            self.assertEqual(len(new), 1)
+            self.assertEqual(self.read("state/fresh-tasks/" + new[0]).count(BLOCK), want)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes everywhere")
+    def test_a_file_that_cannot_be_written(self):
+        for item, block, rc in (({"stack": "vertex"}, "", 5), ({"stack": "vertex"}, BLOCK, 0), (self.GR, BLOCK, 0)):
+            self.start(item, "--dry-run")
+            path = self.write("ro/task.md", "# T\nFlow: short\n## Acceptance check\n- ok\n" + block)
+            os.chmod(os.path.dirname(path), 0o555)
+            p = self.again(path)
+            os.chmod(os.path.dirname(path), 0o755)
+            self.assertEqual(p.returncode, rc, p.stderr)
+            self.assertEqual("refused: the trading limits block" in p.stderr, rc == 5)
+            refused = self.dir + "/state/refused.jsonl"
+            self.assertEqual(os.path.exists(refused) and "trading limits block" in self.read(refused), rc == 5)
+            made = [c for c in self.calls(self.dir, "herdr.jsonl") if c[:2] == ["tab", "create"]]
+            self.assertEqual(len(made), 0 if rc else 1)
 
 
 if __name__ == "__main__":

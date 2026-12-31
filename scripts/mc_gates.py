@@ -770,17 +770,24 @@ _TRADING_TAG = re.compile(r"#?(?:trading|vertex|orders|arming|ibkr)")
 _TASK_REPO_LINE = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?\**repos?\**[ \t]*:\**(.+)$")
 
 
-def is_example_org(it, task_text="", stack=None):
-    """True when card `it` is Example Org work: its stack or area, its ID, or its repo (card fields, else the first word of the
-    first `Repo:` line of the task file). Never for a card with a trading or Vertex stack, area, tag, ID or repo (any `Repo:`
-    line). The title, the note and the task steps never decide. `stack` = the stack that mc-autogrind found for the card."""
-    it = it or {}
+def _work_facts(it, task_text, stack):
+    """(card ID, stack and area names, repo fields, Repo: lines, trading?) of a card. trading = a trading or Vertex stack, area, tag,
+    ID or repo (any `Repo:` line of the task file)."""
     many = lambda v: [str(x).strip().lower() for x in (v if isinstance(v, (list, tuple)) else re.split(r"[\[\]\s,'\"]+", str(v or ""))) if str(x).strip()]
     cid = str(it.get("id") or "").strip().lower()
     names = [*many(it.get("stack")), *many(stack), *(a.split(":", 1)[0].strip() for a in many(it.get("area")))]
     fields, lines = [*many(it.get("repo")), *many(it.get("cwd"))], _TASK_REPO_LINE.findall(task_text or "")
-    if any(re.match(r"trading|vertex", x) for x in names) or any(_TRADING_TAG.match(x) for x in many(it.get("tags"))) \
-            or cid.startswith("trading-") or re.search(r"(?:^|-)vertex(?:-|$)", cid) or _TRADING_REPO.search("\n".join([*fields, *lines])):
+    trading = any(re.match(r"trading|vertex", x) for x in names) or any(_TRADING_TAG.match(x) for x in many(it.get("tags"))) \
+        or cid.startswith("trading-") or re.search(r"(?:^|-)vertex(?:-|$)", cid) or _TRADING_REPO.search("\n".join([*fields, *lines]))
+    return cid, names, fields, lines, bool(trading)
+
+
+def is_example_org(it, task_text="", stack=None):
+    """True when card `it` is Example Org work: its stack or area, its ID, or its repo (card fields, else the first word of the
+    first `Repo:` line of the task file). Never for a card with a trading or Vertex stack, area, tag, ID or repo (any `Repo:`
+    line). The title, the note and the task steps never decide. `stack` = the stack that mc-autogrind found for the card."""
+    cid, names, fields, lines, trading = _work_facts(it or {}, task_text, stack)
+    if trading:
         return False
     repos = fields or [x.strip("`*,;()") for x in " ".join(lines[:1]).split()[:1]]
     return "example-org" in names or bool(_EXAMPLE_ORG_ID.match(cid)) or bool(repos and all(_EXAMPLE_ORG_REPO.search(x) for x in repos))
@@ -796,6 +803,42 @@ def trading_exempt(it, task_text="", stack=None):
         return frozenset()
     named = _REMOTEVPS.search(json.dumps(it, ensure_ascii=False, default=str) + "\n" + (task_text or ""))  # any field: a list of fields missed some twice
     return TRADING_RISKS - {"engine-deploy"} if named else TRADING_RISKS
+
+
+# Card mc-trading-limits-vertex-only (owner 2026-12-31, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001761607680):
+# the limits block ("never arm trading ...") goes only to trading work and to jobs that cannot be classified.
+_LIVE_TRADING = re.compile(_REMOTEVPS.pattern + r"|(?<![a-z])(?:ibkr|ib[-_ ]?gateway|market-watch-|nautilus|order[-_ ]bridge|exec[-_ ]node)")
+_ANY_RISK_LINE = re.compile(r"(?im)^[^\w\n]*(?:\d+[.)][^\w\n]*)?risk[^\w\n:|]*[:|](.*)$")  # more forms than TASK_RISK_RE: a missed line would drop the block
+# The header of an mc-autogrind brief (fixed text about RemoteVPS), also of the copy in a Boat or Mac resume file.
+_BRIEF_HEAD = re.compile(r"(?m)(?:\A|^## Original task\n+)(?=# Auto-started: )")
+_NO_TOPIC = ("", "chief", "firstmate", "general")  # old-name-ok: old stack name
+
+
+def limits_apply(it, task_text="", stack=None, folder=""):
+    """(yes, why): does the job get the trading limits block? `it` = the card, or {} for a job without one; `stack` = the stack
+    mc-spawn picked (it can be a guess, so it counts as a trading stack only); `folder` = the main checkout the job works on."""
+    it, text = it or {}, task_text or ""
+    for m in reversed(list(_BRIEF_HEAD.finditer(text))[:4]):  # a job has one brief and at most a few copies of it
+        end = text.find("\n---\n", m.end())
+        text = text if end == -1 else text[:m.end()] + text[end + 5:]
+    tools = _text_tools()
+    if tools:  # template lines name RemoteVPS and trading tags in every task file
+        text = tools[0].strip_template_text(text, str(it.get("id") or ""))
+    if _work_facts(it, text, stack)[-1] or "ai-trade-hawk" in _work_facts(it, "", stack)[1] or _TRADING_REPO.search(folder or ""):
+        return True, "trading work (stack, area, tag, ID or repository)"
+    glen = is_example_org(it, text) or bool(_EXAMPLE_ORG_REPO.search(folder or ""))
+    card = re.sub(r"\\[nrt]", "\n", json.dumps(it, ensure_ascii=False, default=str))  # JSON writes a line break as "\\n"
+    live = (_REMOTEVPS if glen else _LIVE_TRADING).search(card + "\n" + text)  # Example Org: the same exception as trading_exempt
+    if live:
+        return True, f"names a live trading host or service ({live.group(0)})"
+    risks = {str(it.get("risk") or "").strip().lower(), *re.findall(r"[a-z-]+", " ".join(_ANY_RISK_LINE.findall(text)).lower())}
+    if not glen and risks & TRADING_RISKS:
+        return True, f"trading risk ({', '.join(sorted(risks & TRADING_RISKS))})"
+    if glen:
+        return False, "Example Org work"
+    topics = [str(x or "").split(":", 1)[0].strip().lower() for v in (it.get("stack"), it.get("area")) for x in (v if isinstance(v, (list, tuple)) else [v])]
+    own = [x for x in topics if x not in _NO_TOPIC]
+    return (False, f"{own[0]} work") if own else (True, "job not classified: the card has no stack or area")
 
 
 # Turning on real calls, texts or emails to the public stays the owner's tap (same owner message).
