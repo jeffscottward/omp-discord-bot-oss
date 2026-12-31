@@ -151,6 +151,24 @@ class TestOtherGatesStay(Base):
                 self.assertIn("park-gate", self.rules(CHAT, n=note))
                 self.assertIn(want, next(g["reason"] for g in self.gates if g["rule"] == "park-gate"))
 
+    def test_the_hold_note_of_a_park_gate_holds_again(self):  # card gate-label-title-orders
+        base = {"id": "x1", "t": "Page fix", "stack": "infra", "s": "partial", "task": "Flow: full\n\n## Acceptance check\n- ok\n"}
+        for words, label in (("submit the title order again", mc_gates.GATE_LABEL["title-order"]),
+                             ("submit the title order and send a wire transfer", "money movement"),
+                             ("submit the title order and delete the old one", "deleting data or repos")):
+            with self.subTest(words):
+                self.assertIn("park-gate", self.rules(base, n=f"Parked: needs owner approval to {words}."))
+                why = next(g["reason"] for g in self.gates if g["rule"] == "park-gate")
+                self.assertIn(label, why)
+                held = ("🛡️ mc-spawn queue did not start this sweep hand-off (blockers done): autogrind's owner/risk rule holds it: "
+                        f"{why}. Start it by hand (mc-spawn) only when that hold is wrong, or record the gate (mc field x1 risk <value>); needs check")
+                for _ in range(2):  # the reason stays the same each time
+                    self.assertIn("park-gate", self.rules(base, n=held))
+                    self.assertEqual(why, next(g["reason"] for g in self.gates if g["rule"] == "park-gate"))
+                self.assertEqual(AG.queue_gate({**base, "n": held}, base["task"], "infra", {}, conf=dict(AG.DEFAULTS)), why)
+                self.assertNotIn("park-gate", self.rules(base, n=held, autostart="1"))  # his release
+                self.assertNotIn("park-gate", self.rules(base, n=f"Page is ready. ⏪ before: {held}"))  # an old note, only quoted
+
     def test_approval_without_a_menu_never_covers_go_live(self):
         with unittest.mock.patch.object(mc_gates, "gate_auto_approved", lambda *a, **k: True):
             card = {"autoApproved": "2026-12-30", "autostart": "1"}

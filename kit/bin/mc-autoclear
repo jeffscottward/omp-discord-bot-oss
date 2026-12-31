@@ -89,6 +89,7 @@ _HERE = os.path.dirname(_SELF)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+import mc_botruns
 import mc_gates  # canonical gate/time-gate rules (card fm-gate-prefix-id-collision)
 import mc_links
 import mc_retarget  # retarget blockedBy from done blockers to active orphan-pr-* cards
@@ -654,7 +655,7 @@ def r20(it, acts, now=None, started_s=0.0):
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     block = mc_gates.card_approval_block(it, HERE)
-    if block and block[0] != "unknown":
+    if block and block[0] != "unknown" and not {kind, block[0]} <= set(APPROVAL_KINDS):  # of two such gates, the one of its risk or note
         kind = block[0]  # the menu names the trading, harness or database gate, not only the cost that comes with it
     if block and block[0] == "unknown" and mc_gates.database_change(f"{title}\n{note}"):  # its task file cannot be read
         kind = "database"
@@ -1385,8 +1386,9 @@ def _decide(it, ctx):
     tags = as_list(it.get("job"))
     pane_tags, unit_tags = mc_gates.split_job_tags(tags)
     unlinked_job_val = ",".join(unit_tags) if unit_tags else "-"
-    # R5 job gone / R8 job stopped
-    if ctx["jobs_ok"] and not rep:
+    # R5 job gone / R8 job stopped. Not while a Discord bot run works on the card (card autogrind-dup-of-bot-run): that
+    # run is its live job, and `job` can still name the ended pane whose session the run continues.
+    if ctx["jobs_ok"] and not rep and not (ctx.get("bot_run") or (lambda _it: False))(it):
         ended = ENDED in note or ENDED_OLD in note
         # A card changed after the running.json snapshot (e.g. mc-spawn just set its job) cannot be judged yet.
         newer = int(it.get("cts") or 0) > int(ctx.get("run_ms") or 0) > 0
@@ -1682,7 +1684,7 @@ def main(dry):
            "l_count": __import__("collections").Counter(i.get("l") for i in items if i.get("l")), "answer": make_answer(), "unit": real_unit,
            "receipt": real_receipt, "decisions": real_decisions, "boot_id": boot_id(), "boot_age": boot_age(), "items": items,
            "spawnq": spawn_queue(), "ci_ledger": mc_gates.ci_ledger(CI_LEDGER), "spawned": spawn_times(),
-           "moved": moved_panes()}
+           "moved": moved_panes(), "bot_run": mc_botruns.watcher(int(time.time() * 1000), SPAWNED)}
     ctx["run_ms"] = snapshot_ms(run)
     ctx["orphan_map"] = mc_retarget.active_orphan_map(items, receipt_fn=real_receipt)
     ctx["boat_mr_pending"] = mc_retarget.boat_mr_pending_blockers(

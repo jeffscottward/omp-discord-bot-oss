@@ -11,6 +11,7 @@ import {
   MessageFlags,
   type ButtonInteraction,
 } from "discord.js";
+import type { OwnerTurnState } from "../board/queuestate.ts";
 import type { CardDestroyResult } from "../security/shortcut.ts";
 
 export const CARD_DESTROY_PREFIX = "carddestroy:";
@@ -149,6 +150,9 @@ export interface RetryJobEntry<TMsg, TAtt = unknown> {
   msg: TMsg;
   text: string;
   attachments: TAtt;
+  /** Card bot-run-hold-edge-cases: the owner turn that the retry goes on with, and the failed job it runs again. */
+  turn?: OwnerTurnState;
+  retryOf?: number;
 }
 
 export interface RetryButtonDeps<TMsg, TAtt = unknown> {

@@ -237,23 +237,41 @@ describe("finding blocks", () => {
     expect(r.text).toBe("(see \n📈 Chart: Flow chart). Then text.\n\n📈 Chart: Sequence diagram");
   });
   test("scan time stays linear (review finding 2)", () => {
-    const inputs = [`${"~".repeat(40_000)}\``, "```a\n".repeat(12_000), `${"```a\n".repeat(12_000)}${FLOW}`, "````mermaid\n```mermaid\n".repeat(4_000), "``` ".repeat(12_000), "```mermaid\n".repeat(6_000), fence(`gantt${"\n".repeat(40_000)}x`), fence("%%{".repeat(20_000)), `${"- ```mermaid\nx\n\n".repeat(6_000)}\`\`\`js`, fence(`graph TD\nclass${" ".repeat(40_000)}!`), fence(`x${" ".repeat(40_000)}title`)];
-    // CPU time, not clock time: a busy CI runner stretched the clock in all 3 rounds (pipelines 3980 and 4030). Best of 3 stays for
-    // garbage collection; a scan that is not linear uses the CPU in every round.
-    const cpuMs = (): number => {
-      const u = process.cpuUsage();
+    // `k`: the size of the input.
+    const inputs: ((k: number) => string)[] = [
+      (k) => `${"~".repeat(40_000 * k)}\``,
+      (k) => "```a\n".repeat(12_000 * k),
+      (k) => `${"```a\n".repeat(12_000 * k)}${FLOW}`,
+      (k) => "````mermaid\n```mermaid\n".repeat(4_000 * k),
+      (k) => "``` ".repeat(12_000 * k),
+      (k) => "```mermaid\n".repeat(6_000 * k),
+      (k) => fence(`gantt${"\n".repeat(40_000 * k)}x`),
+      (k) => fence("%%{".repeat(20_000 * k)),
+      (k) => `${"- ```mermaid\nx\n\n".repeat(6_000 * k)}\`\`\`js`,
+      (k) => fence(`graph TD\nclass${" ".repeat(40_000 * k)}!`),
+      (k) => fence(`x${" ".repeat(40_000 * k)}title`),
+    ];
+    // Growth, not a fixed limit: the old limit for the total failed only on a busy CI runner (pipelines 3980, 4030, 4067 and
+    // 4068) and did not say that hideDiagrams was quadratic on inputs 3 and 5. Both sizes run on the same runner: 4 times the
+    // input costs about 4 times the CPU when the scan is linear, 16 times when it is quadratic. The extra 100 ms keep noise on
+    // the fast inputs out.
+    const cpuMs = (f: () => void): number => {
+      const a = process.cpuUsage();
+      f();
+      const u = process.cpuUsage(a);
       return (u.user + u.system) / 1000;
     };
-    let best = Infinity;
-    for (let round = 0; round < 3 && best >= 1_500; round++) {
-      const t0 = cpuMs();
-      for (const s of inputs) {
-        findCharts(s);
-        hideDiagrams(s);
+    const slow = (scan: (s: string) => void, input: (k: number) => string): boolean => {
+      const [small, large] = [input(1), input(4)];
+      let [a, b] = [Infinity, Infinity];
+      for (let round = 0; round < 3; round++) { // best of 3: garbage collection
+        a = Math.min(a, cpuMs(() => scan(small)));
+        b = Math.min(b, cpuMs(() => scan(large)));
+        if (b <= 8 * a + 100) return false;
       }
-      best = Math.min(best, cpuMs() - t0);
-    }
-    expect(best).toBeLessThan(1_500);
+      return true;
+    };
+    for (const scan of [findCharts, hideDiagrams]) expect(inputs.flatMap((input, n) => (slow(scan, input) ? [`${scan.name} ${n}`] : []))).toEqual([]);
   });
   test("the picture gate counts diagrams, not text that is none", () => {
     expect(findCharts(SEQ).filter(drawable).length).toBe(1);

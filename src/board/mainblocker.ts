@@ -47,7 +47,7 @@ export type RunInfo = { status?: string; created?: number; url?: string; at?: nu
 export type SpawnEntry = { id?: string; card?: string; stack?: string; tsMs?: number; label?: string; workspace?: string };
 /** What `mc-spawn --drain-queue --dry-run` says about its queue (parseDrainDry). `willStart` = entries that wait for
  *  nothing: the drain would start them now, or their own mc-spawn is still setting them up. */
-export type DrainVerdict = { paused: boolean; tabCapped: string[]; maxTabs: number; willStart: string[]; claimWait: string[] };
+export type DrainVerdict = { paused: boolean; tabCapped: string[]; maxTabs: number; willStart: string[]; claimWait: string[]; /** Card autogrind-dup-of-bot-run. */ runWait?: string[] };
 export type BlockerData = {
   cards: McCard[];
   receipts: Map<string, Receipt>;
@@ -202,6 +202,7 @@ export function findBlockers(d: BlockerData): Blocker[] {
     const stack = jobStack(q.stack); // card firstmate-stack-no-jobs: never a Chief queue
     const ws = q.workspace ?? (v?.tabCapped.length === 1 ? v.tabCapped[0] : undefined);
     if (v?.paused) add("cap:paused", "Agent work paused (mc-spawn starts no queued job)", queueLink, id, at);
+    else if (v?.runWait?.includes(q.label ?? "")) add("cap:botrun", "A Discord bot run works on the card (its queued job waits)", queueLink, id, at);
     else if (v?.claimWait.includes(q.label ?? "")) add("cap:claims", "Claims held by other jobs (queued jobs wait)", queueLink, id, at);
     else if (ws && v?.tabCapped.includes(ws)) {
       const card = byId.get(`mc-tabcap-${ws}`);
@@ -547,8 +548,10 @@ export function parseDrainDry(out: string): DrainVerdict {
       v.willStart.push(i >= 0 ? start[1]!.slice(0, i) : start[1]!);
     }
     const held = /^(?:fm|mc)-spawn --drain-queue: (.+) stays queued: its mc-spawn still sets the card$/.exec(line);
+    const run = /^(?:fm|mc)-spawn --drain-queue: (.+) waits: Discord bot run \S+ works on its card$/.exec(line);
     const claim = /^(?:fm|mc)-spawn --drain-queue: (.+?) waits: /.exec(line);
     if (held) v.willStart.push(held[1]!); // first: the label itself can hold " waits: "
+    else if (run) (v.runWait ??= []).push(run[1]!);
     else if (claim) v.claimWait.push(claim[1]!);
   }
   return v;

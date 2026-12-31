@@ -106,3 +106,9 @@ export function failureText(c: FailCause, detail: string, autoRetryInMs?: number
     : c.kind === "refusal" ? "" : " Tap 🔁 Force retry to run the same message again.";
   return `❌ **Run failed.** ${c.line}${retry}${tail ? `\n-# Last output:\n\`\`\`\n${tail}\n\`\`\`` : ""}`;
 }
+
+/** The failure message when the message runs again: `line` replaces the 🔁 Force retry sentence of failureText(), or follows the text when it has none. */
+export function runsAgainText(content: string, line: string): string {
+  const hint = /(?:⏳ Cooling down: retrying by itself in [^.]*\. )?Tap 🔁 Force retry to run (?:it now|the same message again)\./;
+  return hint.test(content) ? content.replace(hint, () => line) : `${content}\n${line}`;
+}

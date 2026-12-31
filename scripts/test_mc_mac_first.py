@@ -5,6 +5,7 @@ herdr, mc and ssh; git may use no network protocol, so the GitHub origin only ha
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -690,8 +691,9 @@ class Rules(unittest.TestCase):
             self.assertEqual(mc_mac.mac_room(3, path, now_ms=2000), 0)
 
     def test_probe_reads_files(self):
-        """The probe prints tmp-files only for a /tmp with a file limit (df -Pi shows 0 inodes on btrfs)."""
-        seen = []
+        """The probe prints tmp-files only for a /tmp with a file limit (df -Pi shows 0 inodes on btrfs).
+        Its awk reads a fixed meminfo: the free memory of the test host must not decide the result."""
+        awk, seen = shutil.which("awk"), []
         with mock.patch.object(mc_mac, "_broker_problem", lambda: None), \
                 mock.patch.object(mc_mac.subprocess, "run", lambda cmd, **k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 1, "", "x")):
             mc_mac._ssh_probe_mac("mac")
@@ -700,13 +702,16 @@ class Rules(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 for name, body in (("df", 'echo "Filesystem Inodes IUsed IFree Use% Mounted"\n'
                                           f'if [ "$1" = -Pi ]; then echo "tmpfs {inodes} 86% /tmp"; else echo "tmpfs 1 1 19000000 1% /tmp"; fi'),
+                                   ("awk", f'exec {awk} "${{@/\\/proc\\/meminfo/$HOME/meminfo}}"'),
                                    ("omp", "true"), ("uname", "echo Linux")):
                     with open(os.path.join(td, name), "w") as f:
                         f.write(f"#!/bin/bash\n{body}\n")
                     os.chmod(os.path.join(td, name), 0o755)
+                with open(os.path.join(td, "meminfo"), "w") as f:
+                    f.write("MemTotal: 64000000 kB\nMemAvailable: 48000000 kB\n")
                 out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                                      env={**os.environ, "HOME": td, "PATH": f"{td}:{os.environ['PATH']}"}).stdout
-                self.assertIn("mac-ready\ntmp-kb=19000000\nmem-kb=", out)
+                self.assertIn("mac-ready\ntmp-kb=19000000\nmem-kb=48000000\n", out)
                 lines = [ln for ln in out.splitlines() if ln.startswith("tmp-files=")]
                 self.assertEqual(lines, [want] if want else [])
                 self.assertEqual(mc_mac._space_problem(out) is not None, want is not None)

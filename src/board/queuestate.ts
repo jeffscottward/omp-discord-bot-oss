@@ -27,7 +27,104 @@ export interface SavedJob {
   running?: boolean;
   /** How many restarts this job has already been run again after. */
   restarts?: number;
+  /**
+   * Card autogrind-dup-of-bot-run: which tracker cards the run works on. kit/bin/mc_botruns.py reads these fields,
+   * so mc-spawn, mc-autogrind, mc-autoclear and mc-stallheal count the run as the live job of its cards.
+   */
+  /** The run's OMP_GATE_RUN; `mc` writes it as `by: run:<id>`. */
+  runId?: string;
+  /** Cards that the owner message answers. */
+  cards?: string[];
+  /** The rig job pane whose mirrored channel the run works in. */
+  pane?: string;
+  /** When the run started (epoch ms). */
+  startedAt?: number;
+  /** When the owner turn arrived (OwnerTurnState). */
+  since?: number;
+  /** All runs of the owner turn (OwnerTurnState): a start that one of them asked for is not held by the next one. */
+  runIds?: string[];
+  /** The job is the automatic retry of a failed run: it counts for its cards also while it waits. */
+  retry?: boolean;
+  /** Only in QueueState.retries: when the failed run starts again by itself. */
+  until?: number;
 }
+
+/**
+ * One owner turn: the cards its message answers, the time it arrived, and the runs it started. `since` tells whether a
+ * job that mc-spawn started for a card came after the turn. A retry, a time-limit continue, ▶️ Resume, a restored job and
+ * a message that waited for a job pane are the same turn again, so they carry it (`HandleTurnInput.turn`).
+ */
+export interface OwnerTurnState {
+  cards: string[];
+  since: number;
+  runIds: string[];
+}
+type TurnParts = { cards?: readonly (string | undefined)[]; since?: number; runIds?: readonly string[] };
+
+/**
+ * The latest owner turn per message (newest 500 messages). Only the first turn of a message finds its cards: the answer
+ * has moved them on by then. So a later turn on the message (🔙 Undo, ↩️ Reverse) keeps the cards.
+ */
+export class TurnCards {
+  private readonly byMessage = new Map<string, OwnerTurnState>();
+  constructor(private readonly max = 500) {}
+
+  /**
+   * The turn of a run on this message. `turn`: the run goes on with that turn, also when the message had another turn
+   * since. `sameTurn`: it goes on with what is known about the message (a copy got its cards before its run). Else it is a
+   * new turn: it keeps the cards, but not the earlier turn's runs and time.
+   */
+  begin(messageId: string, o: { turn?: TurnParts; sameTurn?: boolean; cards?: TurnParts["cards"] }, now = Date.now()): OwnerTurnState {
+    const known = this.byMessage.get(messageId);
+    return this.extend(messageId, o.turn ?? (o.sameTurn ? known : { cards: known?.cards }), { cards: o.cards }, now);
+  }
+
+  /** `turn` with more cards or runs; from now on the latest turn of the message. */
+  extend(messageId: string, turn: TurnParts | undefined, more: TurnParts, now = Date.now()): OwnerTurnState {
+    const next: OwnerTurnState = {
+      cards: [...new Set([...(turn?.cards ?? []), ...(more.cards ?? [])].filter((c): c is string => typeof c === "string" && c !== ""))],
+      since: Math.min(turn?.since ?? now, more.since ?? now),
+      runIds: [...new Set([...(turn?.runIds ?? []), ...(more.runIds ?? [])])],
+    };
+    this.byMessage.delete(messageId);
+    this.byMessage.set(messageId, next);
+    while (this.byMessage.size > this.max) this.byMessage.delete(this.byMessage.keys().next().value!);
+    return next;
+  }
+
+  /** Add cards to the latest turn of a message, before a run starts on it. */
+  add(messageId: string, more: TurnParts, now = Date.now()): OwnerTurnState {
+    return this.extend(messageId, this.byMessage.get(messageId), more, now);
+  }
+
+  /** The latest turn of a message. */
+  latest(messageId: string): OwnerTurnState | undefined {
+    return this.byMessage.get(messageId);
+  }
+}
+
+/**
+ * ↩️ Wrong stack: the turn that the moved message goes on with, for a job that was stopped, failed or still waits. The
+ * job can then not start again in the old stack: its ▶️ Resume and its retry (timer and button) are taken away. A
+ * waiting retry or restored job stays one, so it counts for its cards while it waits. A finished message has none of
+ * them: it starts a new turn.
+ */
+export function takeMovedRun<R extends { turn?: OwnerTurnState; retryOf?: number }>(
+  jobId: number | undefined,
+  d: { stopped: Map<string, { turn?: OwnerTurnState }>; retries: Map<string, R>; saved: Pick<SavedQueue, "get"> },
+): { run: { turn?: Partial<OwnerTurnState>; retryOf?: number; retry?: boolean; restarts?: number }; failed?: R } {
+  if (jobId === undefined) return { run: {} };
+  const key = String(jobId);
+  const stopped = d.stopped.get(key);
+  const retry = d.retries.get(key);
+  d.stopped.delete(key);
+  d.retries.delete(key);
+  const waiting = d.saved.get(jobId);
+  return { run: { turn: stopped?.turn ?? retry?.turn ?? waiting, retryOf: retry?.retryOf, retry: waiting?.retry, restarts: waiting?.restarts }, failed: retry };
+}
+
+/** A retry that did not start this long after its time does not come (same value in kit/bin/mc_botruns.py). */
+const RETRY_LATE_MS = 5 * 60_000;
 
 export const RERUN_NOTE = "🔁 The bot restarted while this was running. Running it again.";
 export const DROP_NOTE = "⚠️ A bot restart cut this off twice, so it was not run again. Please send it again.";
@@ -55,6 +152,8 @@ export class SavedQueue {
   private readonly jobs = new Map<number, SavedJob>();
   /** Saved jobs from before the restart that are not queued again yet (they stay in the file until then). */
   private pending: SavedJob[];
+  /** Failed runs that start again by themselves (retryAt). */
+  private retries: SavedJob[] = [];
   /** Set by freeze(): the state at the bot's stop, returned by every later state() call. */
   private frozen?: QueueState;
 
@@ -62,8 +161,14 @@ export class SavedQueue {
     this.pending = loaded.slice();
   }
 
-  /** Record a job the queue holds (waiting or already running). */
-  add(job: SavedJob): void {
+  /**
+   * Record a job the queue holds (waiting or already running). `retryOf`: the failed job that this one runs again; only
+   * then its retryAt() record ends. Another turn on the same message (↩️ Reverse in the cool-down) leaves the record.
+   */
+  add(job: SavedJob, retryOf?: number): void {
+    const others = this.retries.filter((r) => r.id !== retryOf);
+    if (others.length < this.retries.length) job.retry = true;
+    this.retries = others;
     this.jobs.set(job.id, job);
   }
 
@@ -74,6 +179,18 @@ export class SavedQueue {
   /** The job's reply has posted (or it was stopped): forget it. True when it was recorded. */
   settle(id: number): boolean {
     return this.jobs.delete(id);
+  }
+
+  /**
+   * settle() for a run that failed or hit its time limit and starts again by itself at `until`: until then its cards keep
+   * a live job (card autogrind-dup-of-bot-run). A restart does not restore it: the retry timer is gone.
+   */
+  retryAt(id: number, until: number): boolean {
+    const rec = this.jobs.get(id);
+    if (!rec) return false;
+    this.jobs.delete(id);
+    this.retries = [...this.retries, { ...rec, until }]; // a new array: freeze() keeps the old one
+    return true;
   }
 
   /** Saved jobs from before the restart that are still to restore, oldest first. */
@@ -90,18 +207,22 @@ export class SavedQueue {
    * The file content now. `live`: the queue's jobs. A record whose job left the queue: if it ran, its reply is still
    * being posted (kept as running until settle()); if it never ran, it was cancelled (dropped).
    */
-  state(nextId: number, live: { id: number; state: JobState }[]): QueueState {
+  state(nextId: number, live: { id: number; state: JobState }[], now = Date.now()): QueueState {
     if (this.frozen) return this.frozen;
     const states = new Map(live.map((j) => [j.id, j.state]));
     const jobs: SavedJob[] = [];
     for (const [id, rec] of this.jobs) {
       const s = states.get(id);
-      if (s === "running") rec.running = true;
+      if (s === "running") {
+        rec.running = true;
+        rec.startedAt ??= now;
+      }
       if (s === "queued") jobs.push({ ...rec, running: undefined });
       else if (rec.running) jobs.push(rec);
       else this.jobs.delete(id);
     }
-    return { nextId, jobs: [...this.pending, ...jobs] };
+    this.retries = this.retries.filter((r) => (r.until ?? 0) + RETRY_LATE_MS > now);
+    return { nextId, jobs: [...this.pending, ...jobs], ...(this.retries.length ? { retries: this.retries } : {}) };
   }
 
   /**
@@ -118,6 +239,8 @@ export interface QueueState {
   /** Next job id, so a Cancel button from before the restart never matches a new job. */
   nextId: number;
   jobs: SavedJob[];
+  /** Failed runs that wait for their automatic retry: only for mc_botruns.py, never restored. */
+  retries?: SavedJob[];
 }
 
 export const queueFile = (dir: string) => join(dir, "queue.json");

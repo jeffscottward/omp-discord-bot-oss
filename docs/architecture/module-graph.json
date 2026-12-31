@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 248,
-  "edgeCount": 746,
+  "moduleCount": 249,
+  "edgeCount": 751,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9299
+      "lines": 9294
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -34,7 +34,7 @@
     },
     {
       "path": "src/jobs/jobqueue.ts",
-      "lines": 1165
+      "lines": 1170
     },
     {
       "path": "src/board/needsyou.ts",
@@ -145,28 +145,28 @@
       "lines": 639
     },
     {
+      "path": "src/ask/decider.ts",
+      "lines": 635
+    },
+    {
       "path": "src/core/model-resolver.ts",
       "lines": 632
+    },
+    {
+      "path": "src/format/chartrender.ts",
+      "lines": 621
     },
     {
       "path": "src/format/outbound.ts",
       "lines": 620
     },
     {
-      "path": "src/format/chartrender.ts",
-      "lines": 617
-    },
-    {
-      "path": "src/ask/decider.ts",
-      "lines": 612
+      "path": "src/board/mainblocker.ts",
+      "lines": 603
     },
     {
       "path": "src/machines/card-lifecycle.machine.ts",
       "lines": 603
-    },
-    {
-      "path": "src/board/mainblocker.ts",
-      "lines": 600
     },
     {
       "path": "src/security/secretdrop.ts",
@@ -212,15 +212,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10805
+      "lines": 10800
     },
     "src/ask": {
       "modules": 27,
-      "lines": 8637
+      "lines": 8678
     },
     "src/board": {
       "modules": 27,
-      "lines": 10248
+      "lines": 10374
     },
     "src/channels": {
       "modules": 13,
@@ -232,19 +232,19 @@
     },
     "src/format": {
       "modules": 21,
-      "lines": 5887
+      "lines": 5891
     },
     "src/jobs": {
       "modules": 25,
-      "lines": 8022
+      "lines": 8033
     },
     "src/machines": {
       "modules": 9,
       "lines": 4493
     },
     "src/main": {
-      "modules": 12,
-      "lines": 3058
+      "modules": 13,
+      "lines": 3104
     },
     "src/mirror": {
       "modules": 12,
@@ -292,7 +292,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "fanIn": 21,
+      "fanIn": 22,
       "fanOut": 7,
       "lines": 1441
     },
@@ -316,7 +316,7 @@
     },
     {
       "path": "src/router/router.ts",
-      "fanIn": 16,
+      "fanIn": 17,
       "fanOut": 5,
       "lines": 917
     },
@@ -378,9 +378,9 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 148,
+      "fanOut": 149,
       "fanIn": 0,
-      "lines": 9299
+      "lines": 9294
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -564,6 +564,7 @@
         "src/main/owner-questions.ts",
         "src/main/pickup-messages.ts",
         "src/main/turn-context.ts",
+        "src/main/turn-meta.ts",
         "src/main/voice-helpers.ts",
         "src/router/fastroute.ts",
         "src/voice/speakedit.ts"
@@ -633,7 +634,7 @@
     {
       "path": "src/ask/card-gate.ts",
       "cluster": "src/ask",
-      "lines": 128,
+      "lines": 146,
       "imports": [
         "src/ask/ask-parse.ts"
       ],
@@ -706,7 +707,7 @@
     {
       "path": "src/ask/decider.ts",
       "cluster": "src/ask",
-      "lines": 612,
+      "lines": 635,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/card-gate.ts",
@@ -1005,7 +1006,7 @@
     {
       "path": "src/board/mainblocker.ts",
       "cluster": "src/board",
-      "lines": 600,
+      "lines": 603,
       "imports": [
         "src/board/blockers.ts",
         "src/board/masterqueue-types.ts",
@@ -1221,12 +1222,14 @@
     {
       "path": "src/board/queuestate.ts",
       "cluster": "src/board",
-      "lines": 165,
+      "lines": 288,
       "imports": [
         "src/jobs/jobstate.ts"
       ],
       "importedBy": [
-        "src/main.ts"
+        "src/jobs/jobqueue.ts",
+        "src/main.ts",
+        "src/main/card-actions.ts"
       ]
     },
     {
@@ -1687,7 +1690,7 @@
     {
       "path": "src/format/chartrender.ts",
       "cluster": "src/format",
-      "lines": 617,
+      "lines": 621,
       "imports": [
         "src/format/mermaidrender.ts",
         "src/format/reportwidgets.ts",
@@ -2016,7 +2019,7 @@
     {
       "path": "src/jobs/failcause.ts",
       "cluster": "src/jobs",
-      "lines": 108,
+      "lines": 114,
       "imports": [],
       "importedBy": [
         "src/main.ts",
@@ -2093,8 +2096,9 @@
     {
       "path": "src/jobs/jobqueue.ts",
       "cluster": "src/jobs",
-      "lines": 1165,
+      "lines": 1170,
       "imports": [
+        "src/board/queuestate.ts",
         "src/channels/chief.ts",
         "src/core/effect-runtime.ts",
         "src/core/turbo-log.ts",
@@ -2416,7 +2420,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9299,
+      "lines": 9294,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2509,6 +2513,7 @@
         "src/main/pickup-messages.ts",
         "src/main/stackjob-watch.ts",
         "src/main/turn-context.ts",
+        "src/main/turn-meta.ts",
         "src/main/voice-helpers.ts",
         "src/mirror/heeler.ts",
         "src/mirror/hostlabel.ts",
@@ -2604,8 +2609,9 @@
     {
       "path": "src/main/card-actions.ts",
       "cluster": "src/main",
-      "lines": 213,
+      "lines": 217,
       "imports": [
+        "src/board/queuestate.ts",
         "src/security/shortcut.ts"
       ],
       "importedBy": [
@@ -2742,6 +2748,18 @@
         "src/channels/openitem.ts",
         "src/router/fastroute.ts",
         "src/security/policy.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/turn-meta.ts",
+      "cluster": "src/main",
+      "lines": 42,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/router/router.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -3543,6 +3561,7 @@
         "src/config.ts",
         "src/jobs/jobmatch.ts",
         "src/main.ts",
+        "src/main/turn-meta.ts",
         "src/mirror/mirror-overflow.ts",
         "src/mirror/mirror.ts",
         "src/router/reportstack.ts",
@@ -5543,6 +5562,11 @@
     },
     {
       "from": "src/jobs/jobqueue.ts",
+      "to": "src/board/queuestate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
       "to": "src/channels/chief.ts",
       "typeOnly": false
     },
@@ -6228,6 +6252,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/main/turn-meta.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/main/voice-helpers.ts",
       "typeOnly": false
     },
@@ -6568,6 +6597,11 @@
     },
     {
       "from": "src/main/card-actions.ts",
+      "to": "src/board/queuestate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/card-actions.ts",
       "to": "src/security/shortcut.ts",
       "typeOnly": true
     },
@@ -6845,6 +6879,16 @@
       "from": "src/main/turn-context.ts",
       "to": "src/security/policy.ts",
       "typeOnly": false
+    },
+    {
+      "from": "src/main/turn-meta.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/turn-meta.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": true
     },
     {
       "from": "src/main/voice-helpers.ts",
@@ -7857,11 +7901,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 98,
-    "totalLines": 83623,
-    "edgeCount": 279,
-    "topLevelEdgeCount": 205,
-    "lazyEdgeCount": 74,
+    "moduleCount": 99,
+    "totalLines": 83885,
+    "edgeCount": 282,
+    "topLevelEdgeCount": 207,
+    "lazyEdgeCount": 75,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7919,15 +7963,15 @@
       },
       {
         "path": "scripts/mc_gates.py",
-        "lines": 2128
-      },
-      {
-        "path": "kit/bin/mc-autoclear",
-        "lines": 2109
+        "lines": 2194
       },
       {
         "path": "kit/bin/mc-stallheal",
-        "lines": 2108
+        "lines": 2112
+      },
+      {
+        "path": "kit/bin/mc-autoclear",
+        "lines": 2111
       },
       {
         "path": "scripts/mc-unblock",
@@ -7951,11 +7995,11 @@
       },
       {
         "path": "scripts/mc_autogrind_rules.py",
-        "lines": 1600
+        "lines": 1617
       },
       {
         "path": "scripts/mc_spawn_queue.py",
-        "lines": 1585
+        "lines": 1596
       },
       {
         "path": "scripts/mc_autogrind_repo.py",
@@ -7967,7 +8011,7 @@
       },
       {
         "path": "scripts/mc-autogrind",
-        "lines": 1561
+        "lines": 1563
       },
       {
         "path": "scripts/mc-spawn",
@@ -7991,7 +8035,7 @@
       },
       {
         "path": "scripts/mc_spawn_lanes.py",
-        "lines": 1079
+        "lines": 1106
       },
       {
         "path": "scripts/mc-mac-worker",

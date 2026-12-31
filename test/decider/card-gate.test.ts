@@ -3,9 +3,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answersText, extractAsk, type AskQuestion } from "../../src/ask/ask-parse.ts";
-import { APPROVABLE_GATES, approvedCard, CARD_GATE_HEADER, cardGateAllowed, cardGateId, cardGateOf, plainWords, reverseArgs, TRADING_CONTROL } from "../../src/ask/card-gate.ts";
+import { APPROVABLE_GATES, approvedCard, CARD_GATE_HEADER, cardGateAllowed, cardGateId, cardGateOf, plainWords, reverseArgs, TRADING_CONTROL, withoutTitleOrders } from "../../src/ask/card-gate.ts";
 import { AskStore } from "../../src/ask/ask.ts";
-import { classifySet, GATE_LABEL } from "../../src/ask/decider.ts";
+import { classifySet, decide, devDetail, gateOfDecision, GATE_LABEL, tradingGateInText } from "../../src/ask/decider.ts";
 
 // Card gate-menu-auto-approve (owner 2026-12-23): a card gate with no real choice is approved, every other gate asks.
 const ROOT = join(import.meta.dir, "../..");
@@ -121,6 +121,86 @@ describe("card gate with no real choice", () => {
     const task = join(mkdtempSync(join(tmpdir(), "gatedb-")), "t.md");
     writeFileSync(task, "# Lead files\nFlow: full\n\n## Goal\nMerge the PR and run migration 0024\non production.\n");
     for (const more of [{ task }, { gateSeen: ["database"] }]) expect(r20(PAY, "paid-cost", "Lead files", more)[0]).toMatchObject({ gate: "database", options: expect.arrayContaining([DB_OPTION]) });
+  });
+
+  // Card gate-label-title-orders (2026-12-30): the menu of gr-title-old-mock-orders had the trading label. The title is the real one.
+  const TITLE_CARD = "Example Org OS: read-only production check: title orders with provider mock-title (they look sent, but no company got them), and Worker secrets named TITLE_PROVIDER or BLUEPRINT_INTAKE_EMAIL";
+  const REAL_ORDERS = [
+    "Submit the title order and place the SPY order", "Fix the title orders label, then place the limit order", "Arm the node after the title order check", "Send the title orders and raise the daily loss limit",
+    "Submit the title order bridge orders", "Place the title order to buy at the open", "Cancel the live orders", "Submit orders with the subtitle", "Title\nOrders: place the order at the open", "Place an order for the title race",
+    "Submit the title order through IBKR",
+    "Submit a limit order for the title insurer shares", "Cancel the stop order for title company stock", "Place the title insurance order for 100 FNF at 45.20", "Place a market order for the title company", "Place an order for title insurer calls", "Submit the title order GTC",
+  ];
+  const TITLE_TEXTS = [TITLE_CARD, "Submit the title order?", "Cancel the 3 mock-title orders", "Send title-company orders again", "Place the order with the title company", "Submit the order to our title agent", "Read title_orders and titleOrders", "Place the title insurance order", "Cancel the title company's order"];
+
+  test("an order to a title company is no trading gate; a hard gate on such a card stays an owner menu", () => {
+    for (const [note, risk, gate] of [
+      ["Needs owner approval to read the Worker secrets.", "", "security"], ["Needs owner approval.", "secrets", "security"], ["Needs owner approval: delete the mock-title orders.", "", "deletion"],
+      ["Needs owner approval: pay the title company for the title orders.", "", "money"], ["Needs owner approval for the paid plan (€40 a month).", "paid-cost", "paid-cost"], ["Needs owner approval: run migration 0040 for title orders on production.", "", "database"],
+    ] as const) {
+      const [q] = r20(note, risk, TITLE_CARD) as [AskQuestion];
+      expect([note, q.gate, q.options[0], q.cardGate]).toEqual([note, gate, `Approve: go ahead (owner gate: ${GATE_LABEL[gate]})`, undefined]);
+      expect(classifySet([q])).toMatchObject({ owner: true, gate });
+      // Also with the approval flag forced on: the bot reads the card itself.
+      if (gate !== "database") expect(classifySet([{ ...q, cardGate: true }], { cardGate: "job-host.v2", cardText: `${TITLE_CARD}\n${note}` })).toMatchObject({ owner: true, gate });
+    }
+    // It names no hard gate: still his menu, never approved by R20.
+    const label = `Approve: go ahead (owner gate: ${GATE_LABEL["title-order"]})`;
+    expect(r20("Needs owner approval to submit the title order.", "", "Send orders to the title company")[0]).toMatchObject({ gate: "title-order", options: expect.arrayContaining([label]) });
+    for (const t of ["Submit the title orders and place live orders", "Arm the node after the title orders check"]) expect(["live-orders", "trading"]).toContain(r20("Needs owner approval for the secrets.", "", t)[0]!.gate!);
+    expect(r20("Needs owner approval.", "orders", TITLE_CARD)[0]!.gate).toBe("live-orders");
+    // The hard gate stands only in the title or the task file, or the card names title orders only in a tag.
+    const task = join(mkdtempSync(join(tmpdir(), "gatetitle-")), "t.md");
+    writeFileSync(task, "# Title orders\nFlow: full\n\n## Goal\nSet the API key of the title company.\n");
+    const SEND = "Needs owner approval to submit the title order again.";
+    expect(r20(SEND, "", "Delete the mock-title orders")[0]!.gate).toBe("deletion");
+    expect(r20(SEND, "", "Send orders to the title company", { task })[0]!.gate).toBe("security");
+    for (const risk of ["destructive", "secrets", "money"]) expect(r20("Needs owner approval.", risk, "Clean up the old rows", { tags: ["title-orders"] })[0]!.cardGate).toBeUndefined();
+    // The ID of the card itself is no other order; an ID with a trading word and a real order keep the trading gate.
+    const ID = "gr-title-old-mock-orders", own = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
+print(json.dumps([(g.approval_block({"id": i, "t": t, "n": n}) or [None])[0] for i, t, n in json.loads(sys.argv[1])]))`;
+    const rows = [
+      [ID, TITLE_CARD, `Needs owner approval to read the Worker secrets (card ${ID}).`], [ID, TITLE_CARD, `Needs owner approval for the API key. Report: ${ID}-2026-12-30.md`],
+      [ID, TITLE_CARD, `Card ${ID}: place the SPY order.`], ["arm-title-orders", TITLE_CARD, "Card arm-title-orders: needs the API key."], [ID, "Fix the list", `Card ${ID}`],
+      ...["gr-title-live-orders", "gr-title-place-orders", "gr-title-ib-orders", "fix-title-bar-live-orders", "app-title-close-orders"].map((i) => [i, "Check the list", `Needs owner approval (card ${i}).`]),
+      [ID, "Check the list", `See ${ID}-2`],
+    ];
+    expect(JSON.parse(Bun.spawnSync(["python3", "-c", own, JSON.stringify(rows)], { cwd: ROOT }).stdout.toString())).toEqual(["security", "security", "live-orders", "live-orders", "title-order", "live-orders", "live-orders", "trading", "live-orders", "trading", "trading"]);
+    // A mention of the harness does not hide the money gate, and a later note does not lose it.
+    const py = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
+it = {"id": "a", "t": "Title orders.", "n": "Read AGENTS.md. Pay for the title orders."}
+a = g.approval_block(it); g.keep_gates(it); it["n"] = "Go on"; b = g.approval_block({**it, "t": "Go on"})
+print(json.dumps([a[0], it["gateSeen"], b[0]]))`;
+    expect(JSON.parse(Bun.spawnSync(["python3", "-c", py], { cwd: ROOT }).stdout.toString())).toEqual(["money", ["money"], "money"]);
+  });
+
+  test("title order words in a question, a decided line and a test cleanup", () => {
+    for (const t of TITLE_TEXTS) expect([t, tradingGateInText(t)?.gate]).toEqual([t, "title-order"]);
+    for (const t of REAL_ORDERS) expect([t, tradingGateInText(t)?.gate]).toEqual([t, expect.stringMatching(/^(?:live-orders|trading|risk)$/)]);
+    const ask = (question: string): AskQuestion => ({ id: "a", question, options: ["Yes", "No"], recommended: 0, multi: false });
+    for (const [t, gate] of [
+      ["Submit the title order again?", "title-order"], ["Submit the title order and wire the earnest money?", "title-order"], ["Submit the title order and drop title_orders?", "title-order"],
+      ["Submit the title order and pay the invoice?", "money"], ["Submit the title order with the new API key?", "security"], ["Submit the title order and delete the old one?", "deletion"], ["Submit the title order and run migration 0040 on production?", "database"],
+      ["Submit the title order and the SPY order?", "live-orders"], ["Submit the title order and after that today the SPY order?", "live-orders"], ["Submit a limit order for the title insurer shares?", "live-orders"],
+      ["Submit the title order and resume Vertex?", "trading"], ["Submit the title order and start trading?", "trading"], ["Submit the title order and arm the node?", "live-orders"],
+    ] as const)
+      expect([t, decide(ask(t))]).toMatchObject([t, { kind: "owner", gate }]);
+    const decided = (question: string, why = "It is ready") => gateOfDecision({ question, choice: "Yes", why, options: [] })?.gate;
+    expect(decided("Submit the title order now?")).toBe("title-order");
+    expect(decided("Submit the title order now?", "The invoice is paid")).toBe("money");
+    expect(decided("Submit the orders now?", "The title order is done")).toBe("live-orders");
+    // A text without an owner gate gets none from the title order.
+    expect(decided("Which color does the title order list have?")).toBeUndefined();
+    expect(decide(ask("Show the contract date in the title order list?")).kind).toBe("pick");
+    expect(devDetail("Delete the title orders of the e2e test?")).toBe(false);
+  });
+
+  test("scripts/mc_gates.py reads title-company orders the same way", () => {
+    const words = [...TITLE_TEXTS, ...REAL_ORDERS, "Sort order", "mock_title ORDER", "titleOrderId", "title-orders", "Closing: submit the title order", "# Submit title orders\nFlow: full", "the title companies’ orders"];
+    const py = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
+print(json.dumps([[g.without_title_orders(w), bool(g._trading_hit(g.without_title_orders(w))), bool(g._trading_hit(w))] for w in json.loads(sys.argv[1])]))`;
+    const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify(words)], { cwd: ROOT });
+    expect(JSON.parse(r.stdout.toString())).toEqual(words.map((w) => [withoutTitleOrders(w), ![undefined, "title-order"].includes(tradingGateInText(w)?.gate), !!tradingGateInText(w)]));
   });
 
   test("scripts/mc_gates.py reads the same trading words", () => {

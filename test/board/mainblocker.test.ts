@@ -193,6 +193,14 @@ describe("main blocker", () => {
     expect(fail.get("gh:o/r:9")).toBeUndefined();
   });
 
+  test("mc-spawn verdict: an entry that waits for a Discord bot run names that run, not a claim (card autogrind-dup-of-bot-run)", () => {
+    const src = readFileSync(join(import.meta.dir, "../../scripts/mc_spawn_queue.py"), "utf8");
+    const printed = /print\(f"(mc-spawn --drain-queue: \{r\.get\('label'\)\} waits: Discord bot run [^"]+)"\)/.exec(src)?.[1];
+    expect(printed).toBeDefined();
+    const drain = parseDrainDry(printed!.replace("{r.get('label')}", "🧪 job").replace("{run['id'] or '?'}", "abc123def456"));
+    expect(drain).toEqual({ paused: false, tabCapped: [], maxTabs: 30, willStart: [], claimWait: [], runWait: ["🧪 job"] });
+  });
+
   test("mc-spawn verdict: an entry whose own mc-spawn still sets the card is no 'stack full' blocker (card orphan-pr-omp-discord-bot-366)", () => {
     // The line is the one drain_queue prints: a changed text there must fail here, not show a false reason on the board.
     const src = readFileSync(join(import.meta.dir, "../../scripts/mc_spawn_queue.py"), "utf8");

@@ -25,7 +25,7 @@ export interface AskQuestion {
   approval?: boolean;
   /**
    * Card autogrind-auto-decider (owner 2026-11-19) & card decider-harness-gate (owner 2026-12-10): the producer marks
-   * a hard-gate question ("live-orders", "risk", "money", "security", "deletion", "paid-cost", "harness", "database", "owner-fact");
+   * a hard-gate question ("live-orders", "risk", "money", "security", "deletion", "paid-cost", "harness", "database", "title-order", "owner-fact");
    * any marked question keeps its owner menu.
    */
   gate?: string;

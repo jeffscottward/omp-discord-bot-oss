@@ -34,6 +34,24 @@ export const plainWords = (s: string): string =>
   s.normalize("NFKC").replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4").toLowerCase().replace(/[^a-z0-9]+/g, " ");
 
 /**
+ * Card gate-label-title-orders: an order to a title company (real estate) is no trading order. Only the phrase itself counts
+ * ("title order", "mock-title orders", "titleOrders", "the order with the title company"), and only when the text names no other order and no trade.
+ * It changes the label only: every text that kept the owner before still does (decider.ts gateInText). scripts/mc_gates.py reads these three literals from this file.
+ */
+export const TITLE_ORDER = /(?<![A-Za-z])(?:title(?:[ _-]?(?:compan(?:y|ies)|agen(?:cy|ts?)|insurance|search|commitment|policy|report))?(?:['’]s|s['’])?[ _-]?orders?(?![A-Za-z])(?![ _-]*(?:bridge|books?|rout\w*|tickets?|entr(?:y|ies)|placement|execut\w*|engines?|gateway|flow|siz\w*|fills?)(?![A-Za-z]))|orders?(?= (?:to|with|at|from|for)(?: (?:the|a|our|each|every|any|no|that|this))? title[ -]?(?:compan|agen|insurer)))/i;
+/** An order of another kind, on plainWords() of the text without title orders. */
+export const OTHER_ORDER = /\b(?:orders|(?<!in )(?<!sort )order|in order(?! (?:to|that)\b))\b/;
+/** A trading word beside a title order, on plainWords(): "a limit order for the title insurer shares" is a trade in the stock of that company. */
+export const TITLE_TRADE = /\b(?:(?:limit|market|stop|bracket) orders?|stocks?|shares?|(?:compan(?:y|ies)|insurers?|insurance) (?:calls?|puts?|options?)|buy|sell|gtc|fnf|faf|stc|ori|itic|\d+ at \d+|at (?:\d+ \d+|(?:the )?(?:market|open|limit)))\b/;
+const TITLE_ORDERS = new RegExp(TITLE_ORDER.source, "gi");
+
+/** `text` as the trading words read it: "title order" becomes "title request" when the text names no other order and no trade. */
+export function withoutTitleOrders(text: string): string {
+  const out = text.replace(TITLE_ORDERS, (m) => m.replace(/order(?=s?$)/i, "request"));
+  return out !== text && (OTHER_ORDER.test(plainWords(out)) || TITLE_TRADE.test(plainWords(text))) ? text : out;
+}
+
+/**
  * The gates a card approval may cover, with the only text the first option may name for each (scripts/mc_gates.py
  * GATE_LABEL; a test compares the two). Every other gate, also an unknown one, stays an owner menu.
  */

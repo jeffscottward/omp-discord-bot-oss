@@ -31,6 +31,7 @@ _SCRIPT_DIR = os.path.dirname(_SELF)
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+import mc_botruns
 import mc_disk
 import mc_panes
 import mc_status_msg
@@ -1216,11 +1217,14 @@ def main():
     failover_present = os.path.isfile(os.environ.get("MC_STALL_FAILOVER_BIN") or FAILOVER_BIN)
     anthropic_invalidated = False
     acted = 0
+    in_bot_run = mc_botruns.watcher(int(now * 1000), SPAWNED)
 
     for card in items:
         if not cmdlog and time.monotonic() - t0 >= TICK_BUDGET_S:
             log(f"tick budget ({TICK_BUDGET_S}s) reached after {acted} action(s); remaining cards wait for next tick")
             break
+        if in_bot_run(card):  # card autogrind-dup-of-bot-run: a resume of its quiet pane would be a second job
+            continue
         hit = stall(card, rj, focused, now, st["healed"], shared, pane_map=pane_map, cmdlog=cmdlog)
         if not hit:
             continue

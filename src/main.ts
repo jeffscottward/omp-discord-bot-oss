@@ -147,7 +147,7 @@ import { choicesFor, closedCard, PaneInjector, QR_MODAL_PREFIX, QR_PREFIX, redac
 import { redactKnownSecrets } from "./security/secrets.ts";
 import { MAX_CONTINUES, STALL_MS, type WatchAction } from "./jobs/stall.ts";
 import { JobQueue, jobPreview } from "./jobs/queue.ts";
-import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob } from "./board/queuestate.ts";
+import { loadQueueState, restorePlan, saveQueueState, SavedQueue, takeMovedRun, TurnCards, type OwnerTurnState, type SavedJob } from "./board/queuestate.ts";
 import { jobReaction } from "./jobs/jobstate.ts";
 import { redact } from "./security/redact.ts";
 import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, type SetContext, setApprovalIdCheck } from "./ask/decider.ts";
@@ -185,6 +185,7 @@ import {
 import { createCardAskHandler } from "./main/card-ask.ts";
 import { cancelLinks, OwnerQuestions, relinkFolded } from "./main/owner-questions.ts";
 import { createTurnContext } from "./main/turn-context.ts";
+import { inputCards, relayedTurnMeta, setCards, snapshotAskMeta, type ResolvedAnswerAnchor } from "./main/turn-meta.ts";
 import {
   BLINDS_PREFIX,
   buildHelpText,
@@ -255,7 +256,7 @@ const LIVE_BUILD = (() => {
   return { commit, since: new Date().toISOString() };
 })();
 const execFileAsync = promisify(execFile);
-import { autoRetryDelay, classifyFailure, failureText, RetryLedger } from "./jobs/failcause.ts";
+import { autoRetryDelay, classifyFailure, failureText, RetryLedger, runsAgainText } from "./jobs/failcause.ts";
 import { backLink, excerpt, logExcerpt, HANDOFF_MENU_NAME, HANDOFF_PREFIX, handoffCard, handoffPrompt, sourceLogs } from "./jobs/handoff.ts";
 import { autoCheckQuietMs, CHECK_PREFIX, childProcs, formatCheck, waitReason } from "./jobs/diagnose.ts";
 import { CARD_ID_RE, defaultShortcutListen, SHORTCUT_ALIAS_PATH, SHORTCUT_PATH, shortcutConfigured, startShortcutServer, type CardDestroyResult } from "./security/shortcut.ts";
@@ -515,6 +516,8 @@ const savedAtStart = loadQueueState(STATE_DIR);
 // Card omp-pause-button: while omp-maintenance's paused.json exists no queued job starts (running jobs finish).
 const queue = new JobQueue<RunResult>(MAX_CONCURRENT, { startId: savedAtStart.nextId, paused: () => readMaintPause() !== null });
 const savedJobs = new SavedQueue(savedAtStart.jobs);
+/** Card autogrind-dup-of-bot-run: the cards each owner message answers, saved with its job (src/board/queuestate.ts). */
+const turnCards = new TurnCards();
 /** Set on SIGTERM/SIGINT (shutdown): queue.json is frozen and runs that end now post nothing; they run again after the start. */
 let shuttingDown = false;
 function saveQueue(): void {
@@ -773,7 +776,7 @@ const jobQueue = new PaneJobQueue({
     const ch = await mirror.channel(it.channelId);
     const m = await ch?.messages?.fetch(it.messageId).catch(() => null);
     // The owner sent this for a job that has ended: it is a live owner message (runs during a pause).
-    if (m) await handle(m, { authorId: OWNER_ID, text: it.text, restored: true, live: true });
+    if (m) await handle(m, { authorId: OWNER_ID, text: it.text, restored: true, live: true, turn: it.turn, retryOf: it.retryOf });
   },
   // Card answer-shadow-jev: an undelivered shadow nudge moves the card to partial "needs check".
   botUndelivered: async (it) => {
@@ -1415,35 +1418,6 @@ setCardSource((ids) => asks.answeredCards(ids)); // card ux-answer-moves-card: a
 setAppliedSink((setId, at, card) => asks.markApplied(setId, at, card)); // once per answer and card
 setFoldSource(() => asks.foldState()); // card ask-folded-card-moves-on-answer
 
-/**
- * Card fm-asks-never-in-firstmate & fm-route-ask-answers-to-stack: the message an answer turn runs on,
- * plus relay metadata so Chief can route relayed #❓-chief-questions turns to their card/domain stack.
- */
-type ResolvedAnswerAnchor = { anchor: Message; relayed: boolean; askSetId?: string; askCardId?: string; askMeta?: AskRouteMeta };
-function snapshotAskMeta(set: AskRouteMeta | null | undefined): AskRouteMeta | undefined {
-  if (!set) return undefined;
-  return {
-    ...(set.card ? { card: set.card } : {}),
-    ...(set.messageIds ? { messageIds: { ...set.messageIds } } : {}),
-    ...(set.partIds ? { partIds: [...set.partIds] } : {}),
-    ...(set.answerIds ? { answerIds: [...set.answerIds] } : {}),
-    ...(set.sourceId ? { sourceId: set.sourceId } : {}),
-    ...(set.relay ? { relay: { ...set.relay } } : {}),
-    ...(set.questions ? { questions: set.questions.map((q) => ({ id: q.id, question: q.question })) } : {}),
-  };
-}
-function relayedTurnMeta(r: ResolvedAnswerAnchor, extraCardId?: string, extraCardIds?: string[]): Partial<HandleTurnInput> {
-  if (!r.relayed) return {};
-  const askCardId = r.askCardId ?? extraCardId;
-  const mergedIds = [...new Set([...(askCardId ? [askCardId] : []), ...(extraCardIds ?? [])])];
-  return {
-    fromQuestions: true,
-    ...(r.askSetId ? { askSetId: r.askSetId } : {}),
-    ...(askCardId ? { askCardId } : mergedIds.length === 1 ? { askCardId: mergedIds[0] } : {}),
-    ...(mergedIds.length > 1 ? { askCardIds: mergedIds } : {}),
-    ...(r.askMeta ? { askMeta: r.askMeta } : {}),
-  };
-}
 /** Shared #🔐-auth-drops poster -> job/stack channel resolver (used by authDropsTurn and answerAnchor). */
 function resolveAuthDropsChannel(who: { pane?: string; card?: string; machine?: "rig" | "mac" }): string | null {
   return jobAskChannel(who, { byJob: (t) => mirror.byJob(t)?.channelId, cards: mirror.cards(), threads: stackRouter.tracker.threads, chiefId: CHIEF_CHANNEL_ID });
@@ -1906,7 +1880,7 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
   const given = c.questions.filter((_, qi) => answered.has(String(qi))).map((q) => `- ${q.question.slice(0, 200)} → ${before!.answers[q.id]!.join(", ")}`);
   const text = [`🚫 Owner cancelled question ${qs}. It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.`, ...(given.length ? ["Answers already given in the same menu set:", ...given] : [])].join("\n");
   const at = await answerAnchor(setId, i.message, c.questions[0]?.question ?? ""); // card fm-asks-never-in-firstmate
-  await handle(at.anchor, { authorId: i.user.id, text, noMarkQueued: true, ...relayedTurnMeta(at, c.card, cancelCardIds) }).catch((e) => log(`ask ${setId}: cancel note to the run failed: ${(e as Error).message}`));
+  await handle(at.anchor, { authorId: i.user.id, text, cards: [...setCards(c), ...cancelCardIds], noMarkQueued: true, ...relayedTurnMeta(at, c.card, cancelCardIds) }).catch((e) => log(`ask ${setId}: cancel note to the run failed: ${(e as Error).message}`));
 }
 
 /** Cards whose q points at a cancelled menu: delegates to canonical clearCancelledCards() in src/queued.ts. */
@@ -2258,7 +2232,7 @@ async function deliverAutoTurn(setId: string, line: Message): Promise<void> {
     if (resolved.anchor.id !== line.id) decisions.addMessage(setId, resolved.anchor.id);
     asks.markAutoTurnSent(setId);
     log(`auto-decide ${setId}: answer turn sent`);
-    await handle(resolved.anchor, { authorId: OWNER_ID, text: `${answersText({ questions: c.questions, answers: c.answers }, true, cardGateId(c.questions) ? CARD_GATE_HEADER : undefined)}\n(auto set ${setId})`, menuIds: [line.id], auto: true, noMarkQueued: !!cardGateId(c.questions), ...relayedTurnMeta(resolved, c.card) });
+    await handle(resolved.anchor, { authorId: OWNER_ID, text: `${answersText({ questions: c.questions, answers: c.answers }, true, cardGateId(c.questions) ? CARD_GATE_HEADER : undefined)}\n(auto set ${setId})`, menuIds: [line.id], cards: setCards(c), auto: true, noMarkQueued: !!cardGateId(c.questions), ...relayedTurnMeta(resolved, c.card) });
   } catch (e) {
     asks.markAutoTurnSent(setId, false); // resent at the next start
     log(`auto-decide ${setId}: answer turn failed: ${(e as Error).message}`);
@@ -2343,7 +2317,7 @@ async function handleAutoReverse(i: ButtonInteraction): Promise<void> {
     needsYou?.schedule(1_000);
   }
   triage.ownerReplied(resolved.anchor.channelId); // the turn below is marked `auto`, but the owner's tap caused it
-  await handle(resolved.anchor, { authorId: OWNER_ID, text: `[The owner reversed the auto-decision below (↩️ Reverse). If you already acted on it, undo that where you can, then wait for the owner's pick in the new menu.]\n${entries.map((e) => `- ${e.question} → ${e.choice}`).join("\n")}`, auto: true, noMarkQueued: true, ...relayedTurnMeta(resolved, card) });
+  await handle(resolved.anchor, { authorId: OWNER_ID, text: `[The owner reversed the auto-decision below (↩️ Reverse). If you already acted on it, undo that where you can, then wait for the owner's pick in the new menu.]\n${entries.map((e) => `- ${e.question} → ${e.choice}`).join("\n")}`, cards: card ? [card] : [], auto: true, noMarkQueued: true, ...relayedTurnMeta(resolved, card) });
 }
 
 /** Daily digest (first tick at or after 09:00 local): decisions since the last digest, silent, in Chief. */
@@ -2409,7 +2383,7 @@ const lostTaps = new TapBatcher<{ msg: Message; authorId: string; kind: LateKind
   // Card fm-asks-never-in-firstmate: a moved Chief menu's late taps go back to Chief too (menuIds stay the menus).
   const question = asks.closedSet(key)?.questions[0]?.question ?? "";
   void answerAnchor(key, first.msg, question)
-    .then((resolved) => handle(resolved.anchor, { authorId: first.authorId, text: [lateHeader(first.kind, first.ageMs), ...lines].join("\n"), menuIds: [...new Set(items.map((x) => x.msg.id))], ...relayedTurnMeta(resolved) }))
+    .then((resolved) => handle(resolved.anchor, { authorId: first.authorId, text: [lateHeader(first.kind, first.ageMs), ...lines].join("\n"), menuIds: [...new Set(items.map((x) => x.msg.id))], cards: setCards(asks.closedSet(key)), ...relayedTurnMeta(resolved) }))
     .catch((e) => log(`lost-tap handle: ${(e as Error).message}`));
 });
 
@@ -2419,7 +2393,7 @@ const sendAnswerTurn = (set: AskSet, menu: Message, authorId: string, text = ans
   const dispatch: NonNullable<HandleTurnInput["dispatch"]> = { outcome: "ignored" };
   try {
     const resolved = await answerAnchor(set.setId, menu, set.questions[0]?.question ?? "");
-    await handle(resolved.anchor, { authorId, text, menuIds: Object.values(set.messageIds ?? {}), ...relayedTurnMeta(resolved, set.card), dispatch });
+    await handle(resolved.anchor, { authorId, text, menuIds: Object.values(set.messageIds ?? {}), cards: setCards(set), ...relayedTurnMeta(resolved, set.card), dispatch });
   } catch (e) {
     if (dispatch.outcome === "ignored") throw e;
     log(`ask ${set.setId}: the answer is in a queue, a later step failed: ${(e as Error).message}`); // never sent twice
@@ -3259,7 +3233,7 @@ function noteApiFallback(res: RunResult | undefined, label: string): void {
   });
 }
 
-const undoJobs = new Map<string, { msg: Message; startedAt: number; text: string; stopMsg?: Message }>();
+const undoJobs = new Map<string, { msg: Message; startedAt: number; text: string; stopMsg?: Message; turn?: OwnerTurnState }>();
 
 async function handleUndoButton(i: ButtonInteraction): Promise<void> {
   if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) {
@@ -3298,7 +3272,7 @@ async function handleResumeButton(i: ButtonInteraction): Promise<void> {
   }
   undoJobs.delete(i.customId.slice(RESUME_PREFIX.length));
   await i.update({ content: "🛑 Stopped. ▶️ Resumed.", components: [] });
-  await handle(d.job.msg, { authorId: i.user.id, text: d.text });
+  await handle(d.job.msg, { authorId: i.user.id, text: d.text, turn: d.job.turn });
 }
 
 /** 🗑️ Remove after Stop (owner request 2026-10-21): red "Remove" → green "Confirm?" → deletes the 🛑 Stopped reply and
@@ -3427,7 +3401,7 @@ async function handleRetryButton(i: ButtonInteraction): Promise<void> {
     ownerId: OWNER_ID,
     sessionPrefix: SESSION_PREFIX,
     retryJobs,
-    onRetry: (job) => handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true }),
+    onRetry: (job) => handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true, turn: job.turn, retryOf: job.retryOf }),
   });
 }
 
@@ -4276,7 +4250,7 @@ async function fastTurn(o: FastInput): Promise<"done" | "heavy" | { text: string
   return (await lightReply(msg, o.target, key, text, context)) ? "done" : "heavy";
 }
 /** An owner turn as handle() receives it (menus, voice, Undo, restored jobs, router copies). */
-type HandleTurnInput = { authorId: string; text: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; attachments?: { name: string; url: string }[]; restored?: boolean; live?: boolean; auto?: boolean; shadowNudge?: boolean; advisorReask?: boolean; dispatch?: { outcome: "enqueued" | "handed-over" | "busy-pane" | "ignored" }; menuIds?: string[]; restarts?: number; replaces?: SavedJob ; callState?: CallState; quote?: string };
+type HandleTurnInput = { authorId: string; text: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; attachments?: { name: string; url: string }[]; restored?: boolean; live?: boolean; auto?: boolean; shadowNudge?: boolean; advisorReask?: boolean; dispatch?: { outcome: "enqueued" | "handed-over" | "busy-pane" | "ignored" }; menuIds?: string[]; cards?: string[]; /** Card bot-run-hold-edge-cases: the owner turn this run goes on with (else restored = the message's latest turn, or a new turn). */ turn?: Partial<OwnerTurnState>; /** The failed job this run is the retry of. */ retryOf?: number; /** A moved retry that still waited. */ retry?: boolean; restarts?: number; replaces?: SavedJob ; callState?: CallState; quote?: string };
 /** The replied-to message as quote input, and the open-item hold on idle-archive menus (card idle-ask-skip-open-items). */
 const { fetchQuoted, offerableIdle, holdIdleAnswer } = createTurnContext({
   client, ownerId: OWNER_ID, guildId: GUILD_ID, trackerFile: ITEMS_FILE, token: loadToken, asks, log,
@@ -4683,6 +4657,8 @@ async function handleTurn(
     : mirrored?.channelId === CHIEF_CHANNEL_ID && text.trim().split(/\s+/).length > 3
       ? chiefNoWorkPreamble()
       : "";
+  // Called once per run: when the message waits for a busy job pane, else when the run goes into the queue.
+  const beginTurn = () => turnCards.begin(msg.id, { turn: asOwner?.turn ?? asOwner?.replaces, sameTurn: asOwner?.restored, cards: inputCards(asOwner) });
   // Card discord-side-run-duplicates-job-pane: never start a second omp in a live job pane's folder; refuse with a reply.
     if (mirrored && !stack) {
       const d = await mirror.decide(mirrored.channelId, threadId, CHIEF_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "handle", e, null));
@@ -4695,10 +4671,11 @@ async function handleTurn(
       }
       // Card discord-queue-for-job (owner 2026-11-03): queue for the job pane instead of refusing.
       log(`mirror: queued for live job pane ${d.entry.machine}:${d.entry.paneId} (${d.cwd})`);
+      const waiting = asOwner?.auto ? undefined : beginTurn();
       const note = await msg.reply({ content: asOwner?.auto || d.entry.boat ? QUEUED_NOTE : STEERING_NOTE, ...QUIET }).catch(() => null);
       const extra = attachments.length ? `\n\nAttachments:\n${attachments.map((a) => `- ${a.name}: ${a.url}`).join("\n")}` : "";
       // Auto-decided bot turns must carry bot: true so they never bypass unfocused-pane or pause guards.
-      const queued = jobQueue.add(d.entry.paneId, { messageId: msg.id, channelId: mirrored.channelId, noteId: note?.id ?? null, url: msg.url, text: `${quote}${text}${extra}`, ...(asOwner?.auto ? { bot: true } : {}), ...(asOwner?.shadowNudge ? { kind: "shadow" as const } : {}) });
+      const queued = jobQueue.add(d.entry.paneId, { messageId: msg.id, channelId: mirrored.channelId, noteId: note?.id ?? null, url: msg.url, text: `${quote}${text}${extra}`, ...(asOwner?.auto ? { bot: true } : {}), ...(waiting ? { turn: waiting, retryOf: asOwner?.retryOf } : {}), ...(asOwner?.shadowNudge ? { kind: "shadow" as const } : {}) });
       if (queued && !asOwner?.auto && !asOwner?.shadowNudge) {
         if (pendingPaneOwnerAsks.size >= 200) {
           const oldest = pendingPaneOwnerAsks.keys().next().value;
@@ -4832,6 +4809,7 @@ async function handleTurn(
   if (carried[0]) statusReact.assume(msg, carried[0]);
   for (const e of carried.slice(1)) void setReaction(msg, e, false); // one status slot per message: remove a second one
   void statusReact.set(msg, jobReaction("queued", WORKING));
+  let turn = beginTurn();
   // Owner 2026-10-18: mark the cards this response answers as 📨 Queued before the run starts (no double submits).
   // Refs: the menu / replied-to message ids, plus links and `⚓ item:` tokens in the OWNER's text only. The replied-to
   // bot message is not scanned: its "Still waiting" links and item tokens name cards the owner did not answer.
@@ -4840,9 +4818,11 @@ async function handleTurn(
   if (!asOwner?.restored && !asOwner?.noMarkQueued) {
     const movedCards = await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [text]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(text) });
     if (movedCards.length) trackCardLifecycle(movedCards, "answer");
+    turn = turnCards.extend(msg.id, turn, { cards: movedCards });
     text += staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]);
   }
   const preview = jobPreview(text);
+  const jobPane = mirrored && !stack && mirrored.machine === "rig" && mirrored.channelId !== CHIEF_CHANNEL_ID ? mirrored.paneId : undefined;
   let startedAt: number | undefined;
   const bypassPause = bypassesPause(asOwner);
   const tagged = stack ?? (mirrored?.channelId === CHIEF_CHANNEL_ID && !threadId ? stackRouter.stack(GENERAL) : stackRouter.stackByChannel(msg.channelId, parentId));
@@ -4866,7 +4846,8 @@ async function handleTurn(
       jobKeys.set(regId, target.id);
       if (asOwner?.replaces) savedJobs.restored(asOwner.replaces);
       if (!asOwner?.shadowNudge) {
-        savedJobs.add({ id: regId, channelId: msg.channelId, messageId: msg.id, authorId, text, fromVoice: asOwner?.fromVoice, attachments, enqueuedAt: Date.now(), restarts: asOwner?.restarts });
+        turn = turnCards.extend(msg.id, turn, { runIds: [mcRun] });
+        savedJobs.add({ id: regId, channelId: msg.channelId, messageId: msg.id, authorId, text, fromVoice: asOwner?.fromVoice, attachments, enqueuedAt: Date.now(), restarts: asOwner?.restarts, runId: mcRun, ...turn, pane: jobPane, retry: asOwner?.replaces?.retry ?? asOwner?.retry }, asOwner?.retryOf);
       }
       mcCleaner?.setJob(msg.id, regId);
       // Card mq-routed-list-gaps: a Routed row only for the owner's own new words (no automatic, restored, retried or
@@ -5001,7 +4982,7 @@ async function handleTurn(
         autoContinues.delete(target.id);
         if (asOwner?.fromVoice) void voicechat.stopHold();
         void statusReact.set(msg, jobReaction(state, WORKING));
-        const undoEntry: { msg: Message; startedAt: number; text: string; stopMsg?: Message } = { msg, startedAt: startedAt ?? Date.now(), text };
+        const undoEntry: { msg: Message; startedAt: number; text: string; stopMsg?: Message; turn: OwnerTurnState } = { msg, startedAt: startedAt ?? Date.now(), text, turn };
         undoJobs.set(String(id), undoEntry);
         const row = stoppedRow(id);
         answer = (await msg.reply({ content: "🛑 Stopped. To steer, just type or dictate a correction. To go on, tap ▶️ Resume. To go back to before this message, tap 🔙 Undo. To clear this out, tap 🗑️ Remove.", components: [row], ...QUIET }).catch(() => null)) ?? undefined;
@@ -5166,7 +5147,8 @@ async function handleTurn(
         autoContinues.set(target.id, n);
         log(`time-limit auto-continue ${target.id} #${n}`);
         answer = await sendText(target, `⏱️ The run hit the ${limitText(res)}. 🔁 Continuing automatically (#${n}). Tap ❌ Stop on the next Working… message to end it.`, undefined, undefined, false, undefined, undefined, [], startedAt, mcRun);
-        void handle(msg, { authorId, text: "continue", attachments: [], restored: true }).catch((e) => log(`auto-continue ${target.id}: ${(e as Error).message}`));
+        if (savedJobs.retryAt(id, Date.now())) saveQueue();
+        void handle(msg, { authorId, text: "continue", attachments: [], restored: true, turn, retryOf: id }).catch((e) => log(`auto-continue ${target.id}: ${(e as Error).message}`));
         return;
       }
       if (res?.timedOut) {
@@ -5207,7 +5189,8 @@ async function handleTurn(
       const retryText = autoMs && (res?.toolCalls ?? 0) > 0
         ? `Continue from where you stopped. The last run failed (${cause.kind === "rate-limit" ? "a provider rate limit" : cause.kind}). Do not repeat steps that already finished (commits, posts, card edits, messages).`
         : text;
-      retryJobs.set(String(id), { msg, text: retryText, attachments });
+      const retryJob: RetryJob = { msg, text: retryText, attachments, turn, retryOf: id };
+      retryJobs.set(String(id), retryJob);
       // sendText keeps the reply's dashboard link; the 🔁 Force retry (+ ⏳ Cooling down) row is added to that message.
       const coolingUntil = autoMs ? new Date(Date.now() + autoMs) : undefined;
       // Card firstmate-channel-declutter: a rate-limited Chief run reports in 🚦-rate-limits (with a link to the message).
@@ -5215,18 +5198,20 @@ async function handleTurn(
       const rlId = target.id === CHIEF_CHANNEL_ID ? routeChiefSide(target.id, fText) : target.id;
       const rlChannel = rlId !== target.id ? await privateChannel(rlId) : null;
       answer = await sendText(rlChannel ?? target, rlChannel ? `${fText}\n-# Message: ${msg.url}` : fText, undefined, undefined, false, undefined, undefined, [], startedAt, mcRun);
+      retryJob.failMsg = answer;
       if (answer) await answer.edit({ components: [SessionCommands.retryRow(id, coolingUntil)] }).catch((e) => log(`retry button ${id}: ${(e as Error).message}`));
       else await target.send({ content: "🔁 Run it again?", components: [SessionCommands.retryRow(id, coolingUntil)], ...QUIET }).catch(() => {});
       if (autoMs) {
         autoRetried.add(msg.id);
+        if (savedJobs.retryAt(id, Date.now() + autoMs)) saveQueue();
         autoRetryIds.add(id); // owner 2026-11-09: a run that retries by itself is not a failed job on the board
         const failMsg = answer;
         setTimeout(() => {
           const job = retryJobs.get(String(id));
           if (!job) return; // the owner tapped 🔁 Force retry first
           retryJobs.delete(String(id));
-          void failMsg?.edit({ content: failMsg.content.replace(/⏳ Cooling down: retrying by itself in [^.]*\. Tap 🔁 Force retry to run it now\./, `🔁 Retried automatically after the cool-down (attempt ${attempt}, see below).`), components: [] }).catch(() => {});
-          void handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true }).catch((e) => log(`auto-retry ${id}: ${(e as Error).message}`));
+          void failMsg?.edit({ content: runsAgainText(failMsg.content, `🔁 Retried automatically after the cool-down (attempt ${attempt}, see below).`), components: [] }).catch(() => {});
+          void handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true, turn: job.turn, retryOf: job.retryOf }).catch((e) => log(`auto-retry ${id}: ${(e as Error).message}`));
         }, autoMs);
       }
       } finally {
@@ -6908,17 +6893,20 @@ async function mcReroute(i: ButtonInteraction | StringSelectMenuInteraction): Pr
   let copyUrl = "";
   let noteIdForLog: string | undefined;
   let noteEdited = false;
+  // Read again: a retry or ▶️ Resume that started while the copy was posted has a new job id.
+  const jobId = mcCleaner.d.ledger.get(id)?.jobId ?? e.jobId;
+  // Before cancelQueued(): a stopped, failed or waiting run goes on in the other stack, and only there.
+  const moved = takeMovedRun(jobId, { stopped: undoJobs, retries: retryJobs, saved: savedJobs });
   try {
-    if (e.jobId !== undefined && !cancelQueued(e.jobId) && queue.status().running.some((j) => j.id === e.jobId)) {
+    if (jobId !== undefined && !cancelQueued(jobId) && queue.status().running.some((j) => j.id === jobId)) {
       unsuppressNote();
       mcCleaner.update(id, { state: before });
       await made.canonical.edit({ content: "↪️ Not moved: the job started. Press ❌ Stop, then ↩️ again.", components: [] }).catch(() => {});
       await i.followUp({ content: "The job started meanwhile; nothing moved.", flags: MessageFlags.Ephemeral }).catch(() => {});
       return;
     }
-    if (e.jobId !== undefined) {
-      undoJobs.delete(String(e.jobId));
-      if (savedJobs.settle(e.jobId)) saveQueue(); // a restart must not run the old job in the wrong stack
+    if (jobId !== undefined) {
+      if (savedJobs.settle(jobId)) saveQueue(); // a restart must not run the old job in the wrong stack
     }
     copyUrl = mcLink(t.id, made.canonical.id);
     const foundNote = await findRouteNote({
@@ -6970,6 +6958,8 @@ async function mcReroute(i: ButtonInteraction | StringSelectMenuInteraction): Pr
       mcCleaner.update(id, { state: before });
     }
   }
+  const failMsg = moved.failed?.failMsg;
+  void failMsg?.edit({ content: runsAgainText(failMsg.content, `↩️ Moved to **${target.name}**: it runs there.`), components: [] }).catch(() => {});
   masterQueue?.schedule(5_000, false);
   for (const c of mcCardsLinking(oldCopyId) ?? []) await mcSetCard(c, copyUrl);
   await deleteOldStackCopy(oldCopyUrl, CHIEF_CHANNEL_ID, {
@@ -7000,7 +6990,7 @@ async function mcReroute(i: ButtonInteraction | StringSelectMenuInteraction): Pr
     cardId: null,
   });
   const attachments = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
-  void handle(own(made.canonical), { authorId: OWNER_ID, text: body, attachments, restored: true, live: true }).catch((err) => log(`mc-clean: reroute handle: ${(err as Error).message}`));
+  void handle(own(made.canonical), { authorId: OWNER_ID, text: body, attachments, restored: true, live: true, ...moved.run, cards: turnCards.latest(oldCopyId)?.cards }).catch((err) => log(`mc-clean: reroute handle: ${(err as Error).message}`));
   log(`mc-clean: rerouted ${id} ${oldStack} -> ${target.name} copy=${copyUrl} note=${noteIdForLog ?? "-"} edited=${noteEdited}`);
 }
 
@@ -7157,7 +7147,7 @@ async function routeChief(
   }
 }
 
-type OwnerTurn = { authorId: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; restored?: boolean; auto?: boolean; menuIds?: string[]; restarts?: number; callState?: CallState; dispatch?: HandleTurnInput["dispatch"] } | undefined;
+type OwnerTurn = { authorId: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; restored?: boolean; auto?: boolean; menuIds?: string[]; cards?: string[]; restarts?: number; callState?: CallState; dispatch?: HandleTurnInput["dispatch"] } | undefined;
 
 /**
  * A live call turn moves to a copy (stack thread, job): the copy's run speaks for it and ends the turn (owner live
@@ -7176,6 +7166,7 @@ function handOverCall(asOwner: OwnerTurn): { callState?: CallState } {
 function runCopy(msg: Message, copy: Message, where: string, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn): void {
   const call = handOverCall(asOwner);
   if (asOwner?.dispatch) asOwner.dispatch.outcome = "handed-over";
+  turnCards.add(copy.id, { cards: inputCards(asOwner) });
   const dispatch: NonNullable<HandleTurnInput["dispatch"]> = { outcome: "ignored" };
   void handle(copy, { authorId: asOwner?.authorId ?? speakerId(msg.id, msg.author.id, relayAuthors), text: body, quote: routedQuotes.get(msg.id), fromVoice: asOwner?.fromVoice, attachments, restored: true, live: !asOwner?.restored, ...(asOwner?.auto ? { auto: true } : {}), restarts: asOwner?.restarts, ...call, dispatch })
     .catch((e: Error) => {
@@ -7220,7 +7211,7 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
     if (copied.length) attachments = copied;
   }
   void msg.react("🧭").catch(() => {});
-  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) });
+  if (!asOwner?.noMarkQueued) turnCards.add(copy.id, { cards: await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) }) });
   runCopy(msg, copy, `stack ${s.name}`, body + staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]), attachments, asOwner);
   if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to Chief (the router), not the stack thread
   return true;
@@ -7300,7 +7291,10 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
     if (copied.length) attachments = copied;
   }
   void msg.react("🧭").catch(() => {});
-  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) });
+  const answered = asOwner?.noMarkQueued ? [] : await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) });
+  // ↩️ wrong stack moves the stack-thread copy: it needs the answered cards too, but not the job that was the wrong place.
+  if (canonical) turnCards.add(canonical.copy.id, { cards: [...answered, ...inputCards(asOwner)] });
+  turnCards.add(copy.id, { cards: [...answered, job.id] });
   runCopy(msg, copy, `job ${job.id}`, body + staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]), attachments, asOwner);
   if (!asOwner?.auto) lastOwnerChannelId = msg.channelId;
   return true;
@@ -8146,7 +8140,8 @@ const sessionCmds = new SessionCommands({
   log,
 });
 /** 🔁 Retry under a failed run: job id -> the message and text to run again. */
-const retryJobs = new Map<string, { msg: Message; text: string; attachments: { name: string; url: string }[] }>();
+type RetryJob = { msg: Message; text: string; attachments: { name: string; url: string }[]; turn: OwnerTurnState; retryOf: number; /** The reply that reports the failure. */ failMsg?: Message };
+const retryJobs = new Map<string, RetryJob>();
 /** UX item 7: owner messages that already had their one automatic retry. */
 const autoRetried = new RetryLedger();
 /** Bot job ids whose failure scheduled an automatic retry (not counted as failed on the Master queue). */

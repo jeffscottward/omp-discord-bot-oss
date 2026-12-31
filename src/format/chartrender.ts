@@ -350,9 +350,13 @@ export const drawable = (b: ChartBlock): boolean => !!(b.spec || b.graph || (b.t
 
 /** Text shown while an answer still streams: diagram source is replaced by one short line. */
 export function hideDiagrams(text: string): string {
-  let out = text;
-  for (const f of fences(text, true).filter(isDiagram).reverse()) out = `${out.slice(0, f.start)}📈 _drawing the diagram…_${out.slice(f.end)}`;
-  return out;
+  let out = "";
+  let at = 0; // one pass: a new copy of the text for each block was quadratic
+  for (const f of fences(text, true).filter(isDiagram)) {
+    out += `${text.slice(at, f.start)}📈 _drawing the diagram…_`;
+    at = f.end;
+  }
+  return out + text.slice(at);
 }
 
 /**

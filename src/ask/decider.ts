@@ -13,7 +13,7 @@ import {
   type DecisionContext, type DecisionInput, type DecisionVerdict, type GateKind,
 } from "./decider-gates.ts";
 import { DEV_OWN_MENU, isDevDetail } from "./dev-detail.ts";
-import { CARD_GATE_WHY, plainWords, TRADING_CONTROL } from "./card-gate.ts";
+import { CARD_GATE_WHY, plainWords, TRADING_CONTROL, withoutTitleOrders } from "./card-gate.ts";
 import { DEFAULT_MAX_AUTO_REPEATS, evaluateAutoPickRepeat, type AutoDecideRepeatTracker, type AutoRepeatDecision } from "./decider-repeat.ts";
 import { proseTail, questionKey } from "./decider-format.ts";
 
@@ -33,6 +33,7 @@ export const GATE_LABEL: Record<GateKind, string> = {
   "paid-cost": "new paid costs",
   harness: "harness and agent-behavior changes",
   database: "changing the production database",
+  "title-order": "an order to a title company (real estate)",
   "owner-fact": "a fact only the owner has",
 };
 
@@ -92,7 +93,8 @@ export function gateOf(q: AskQuestion): { gate: GateKind; hit: string } | null {
   const marked = explicitGate(q.gate);
   if (marked) return marked;
   // Checked: the question, every option and every option description.
-  return gateInText([q.question, ...q.options, ...(q.descriptions ?? [])].join("\n")) ?? databaseInAnswer(q.question, [...q.options, ...(q.descriptions ?? [])]);
+  const g = gateInText([q.question, ...q.options, ...(q.descriptions ?? [])].join("\n"));
+  return g && g.gate !== "title-order" ? g : databaseInAnswer(q.question, [...q.options, ...(q.descriptions ?? [])]) ?? g;
 }
 
 /** "Where should the migration run?" with the answer "Production": the two together name the gate. */
@@ -126,8 +128,20 @@ export function gateTarget(gate: string, text: string): string {
   return text;
 }
 
+/**
+ * The first gate of `find`, where an order to a title company is no trading order (card gate-label-title-orders). `whole` holds all
+ * the words that `find` reads. When only that order gave the gate, it stays an owner gate with its own label, so no text loses its gate.
+ */
+function besideTitleOrders(whole: string, find: (read: (s: string) => string) => { gate: GateKind; hit: string } | null): { gate: GateKind; hit: string } | null {
+  const all = find((s) => s), own = withoutTitleOrders(whole);
+  if (!all || own === whole) return all;
+  return find(withoutTitleOrders) ?? tradingWord(own) ?? { gate: "title-order", hit: all.hit };
+}
+
 /** First gate word in free text, or null. */
-export function gateInText(text: string): { gate: GateKind; hit: string } | null {
+export const gateInText = (text: string): { gate: GateKind; hit: string } | null => besideTitleOrders(text, (read) => gateWord(read(text)));
+
+function gateWord(text: string): { gate: GateKind; hit: string } | null {
   for (const [gate, rx] of GATE_WORDS) {
     const m = gateTarget(gate, text).match(rx);
     if (m) return { gate, hit: m[0] };
@@ -142,7 +156,9 @@ export function gateInText(text: string): { gate: GateKind; hit: string } | null
  * Card gate-menu-auto-approve (owner 2026-12-24): the trading, harness or production database gate that keeps a card gate an owner menu, or
  * null. Broader than gateInText: every such kind counts, not only the first hit, and any writing of the words.
  */
-export function tradingGateInText(text: string): { gate: GateKind; hit: string } | null {
+export const tradingGateInText = (text: string): { gate: GateKind; hit: string } | null => besideTitleOrders(text, (read) => tradingWord(read(text)));
+
+function tradingWord(text: string): { gate: GateKind; hit: string } | null {
   const plain = plainWords(text);
   for (const [gate, rx] of GATE_WORDS) {
     if (gate !== "live-orders" && gate !== "risk" && gate !== "trading" && gate !== "harness" && gate !== "database") continue;
@@ -190,7 +206,12 @@ export const CONTEXT_TRADING_GATE_INDEX = 2;
 export function gateOfDecision(d: DecisionInput, ownerCard = false): { gate: GateKind; hit: string } | null {
   const marked = explicitGate(d.gate);
   if (marked) return marked;
-  if (!ownerCard && devDetail([d.question, d.choice, d.why, ...(d.options ?? [])].join("\n"))) return null;
+  const whole = [d.question, d.choice, d.why, ...(d.options ?? [])].join("\n");
+  if (!ownerCard && devDetail(whole)) return null;
+  return besideTitleOrders(whole, (read) => decisionGate({ question: read(d.question), choice: read(d.choice), why: read(d.why), options: d.options?.map(read) }));
+}
+
+function decisionGate(d: DecisionInput): { gate: GateKind; hit: string } | null {
   const options = d.options ?? [];
   const fields = [d.question, d.choice, d.why, ...options];
   const strictTexts = [fields.join("\n"), ...options.map((opt) => `${d.question}\n${opt}`)];
@@ -391,7 +412,9 @@ export function classifySet(questions: AskQuestion[], ctx: SetContext = {}): Set
   const ctxGate = ownerContextGate(ctx.cardGate ? { ...ctx, cardRisk: undefined } : ctx);
   if (ctxGate) return emitOwner(ctxGate.verdict, ctxGate.eventType);
   const trading = ctx.cardGate ? tradingGateInText([questions[0]!.question, ...(questions[0]!.descriptions ?? []), ctx.cardText ?? "", ctx.prose ?? ""].join("\n")) : null;
-  if (trading) return emitOwner({ owner: true, why: `hard gate on the card: ${GATE_LABEL[trading.gate]} ("${trading.hit}")`, ...trading }, "HARD_GATE_OWNER");
+  // A title-company order on the card: the menu names the hard gate that the question is about.
+  const onCard = trading?.gate === "title-order" ? gateOf(questions[0]!) ?? trading : trading;
+  if (onCard) return emitOwner({ owner: true, why: `hard gate on the card: ${GATE_LABEL[onCard.gate]} ("${onCard.hit}")`, ...onCard }, "HARD_GATE_OWNER");
   if (ctx.cardGate) {
     turboLog(
       { file: FILE, fn: "classifySet", channelId: ctx.channelId, cardId: ctx.cardGate, label: "auto-decide-card-gate" },

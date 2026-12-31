@@ -755,7 +755,8 @@ GATE_RISK = {"live-orders": "arming", "risk": "risk-settings", "money": "money",
 GATE_LABEL = {"live-orders": "arming and live orders", "risk": "risk settings and size caps", "money": "money movement",
               "security": "security, credentials and access", "deletion": "deleting data or repos",
               "paid-cost": "new paid costs", "trading": "a trading position or order (arming, live orders, risk)",
-              "harness": "harness and agent-behavior changes", "database": "changing the production database"}
+              "harness": "harness and agent-behavior changes", "database": "changing the production database",
+              "title-order": "an order to a title company (real estate)"}
 _GATE_WORDS = None
 
 # Card gr-no-trading-gates (owner 2026-12-31, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001757413376):
@@ -910,9 +911,40 @@ def gate_target(kind, text):
     return re.sub(r"\n[^\S\n]*(?=[a-z0-9(])", " ", _MARKS.sub("", text))
 
 
+_TITLE = None
+
+
+def _title_words():
+    """(TITLE_ORDER, OTHER_ORDER, TITLE_TRADE) of src/ask/card-gate.ts. When one cannot be read, no order is a title order."""
+    global _TITLE
+    if _TITLE is None:
+        try:
+            with open(os.path.join(os.path.dirname(_decider_path()), "card-gate.ts"), encoding="utf-8") as f:
+                src = f.read()
+            found = [re.search(rf"(?m)^export const {n} = /(.+)/(i?);$", src) for n in ("TITLE_ORDER", "OTHER_ORDER", "TITLE_TRADE")]
+            _TITLE = tuple(re.compile(m.group(1), re.I if m.group(2) else 0) for m in found)
+        except (OSError, ValueError, AttributeError, re.error):
+            _TITLE = (re.compile(r"(?!)"),) * 3
+    return _TITLE
+
+
+def without_title_orders(text):
+    """card-gate.ts withoutTitleOrders: the trading words read "title order" as "title request" when the text names no other order and no trade."""
+    text, (title, other, trade) = str(text or ""), _title_words()
+    out = title.sub(lambda m: re.sub(r"(?i)order(?=s?$)", "request", m.group(0)), text)
+    return text if out != text and (other.search(plain_words(out)) or trade.search(plain_words(text))) else out
+
+
 def gate_in_text(text):
     """(kind, hit) for the first six-gate word in text, ("unknown", reason) when the word list cannot be read, else
-    None."""
+    None. An order to a title company is no trading order: it is the gate "title-order" when the text names no other gate."""
+    hit, own = _gate_word(text), without_title_orders(text)
+    if not hit or hit[0] == "unknown" or own == str(text or ""):
+        return hit
+    return _gate_word(own) or _trading_hit(own) or ("title-order", hit[1])
+
+
+def _gate_word(text):
     words = gate_words()
     if words is None:
         return ("unknown", "gate word list unreadable (src/ask/decider.ts)")
@@ -1238,6 +1270,36 @@ def names_harness(text):
     return bool(harness_change(_PRODUCT_AGENTS.sub(cut, text)))
 
 
+def _trading_hit(text):
+    """(kind, hit) of the first trading word or trading control in `text`, else None. The word lists are readable."""
+    trading, plain = _trading_words() or ((), None), plain_words(text)
+    for kind, rx in trading[0]:
+        m = kind not in ("harness", "database") and (rx.search(text) or (rx.search(plain) if kind in ("live-orders", "risk") else None))
+        if m:
+            return (kind, m.group(0))
+    m = trading[1] and trading[1].search(plain)
+    return m and ("trading", m.group(0))
+
+
+def _named_gate(it, text):
+    """(kind, hit) of the hard gate that the card's risk or `text` names, for a card about title-company orders."""
+    risk = str(it.get("risk") or "").strip().lower()
+    kind = next((k for k, r in GATE_RISK.items() if r == risk and r in APPROVED_RISKS), None)
+    return (kind, f"risk {risk}") if kind else gate_in_text(text)
+
+
+def _without_own_title_id(text, cid):
+    """`text` without the ID of its own card, when that is a Example Org ID that names title orders ("gr-title-old-mock-orders"): the ID
+    is a name and no second order. Every other ID stays, also one with more trading words than "orders" ("gr-title-live-orders")."""
+    cid = str(cid or "")
+    rest = re.sub(r"(?i)\borders?\b", " ", cid)
+    hit = _trading_hit(cid)
+    if (not _EXAMPLE_ORG_ID.match(cid) or not re.search(r"(?i)\btitle\b", cid) or not hit or hit[1].lower() not in ("order", "orders")
+            or _trading_hit(rest) or _title_words()[2].search(plain_words(cid))):
+        return text
+    return re.sub(rf"(?i)(?<![\w-]){re.escape(cid)}(?!\w|-(?!\d\d\d\d-\d\d-\d\d))", "this card", text)
+
+
 def approval_block(it, task_text=""):
     """(kind, hit) of the trading control, harness change, production database change or unknown gate that keeps a gate question
     on this card an owner menu and its job unstarted, else None. Read from the card's risk, stack, title and note and from its task text.
@@ -1256,20 +1318,19 @@ def approval_block(it, task_text=""):
     words = _trading_words()
     if words is None or gate_words() is None:
         return ("unknown", "gate word list unreadable (src/ask/decider.ts, src/ask/card-gate.ts)")
-    if any(words[1].search(plain_words(x)) for x in [it.get("stack"), it.get("area"), *(tags if isinstance(tags, (list, tuple)) else [tags])]):
+    places = [str(x or "") for x in [it.get("stack"), it.get("area"), *(tags if isinstance(tags, (list, tuple)) else [tags])]]
+    if any(words[1].search(plain_words(without_title_orders(x))) for x in places):
         return ("trading", "trading stack, area or tag")
+    title_order = next((x for x in places if words[1].search(plain_words(x))), None)
     card = f"{it.get('t') or ''}\n{_own_note(str(it.get('n') or ''))}"
     if head:  # its `Risk: code` line is read above and names no control
         task_text = task_text.replace(head.group(0), "", 1)
     both = card + "\n" + _own_task_text(task_text, it.get("id"))
-    plain = plain_words(both)
-    for kind, rx in words[0]:
-        m = kind not in ("harness", "database") and (rx.search(both) or (rx.search(plain) if kind in ("live-orders", "risk") else None))
-        if m:
-            return (kind, m.group(0))
-    m = words[1].search(plain)
-    if m:
-        return ("trading", m.group(0))
+    named = _without_own_title_id(both, it.get("id"))
+    hit = _trading_hit(without_title_orders(named))
+    if hit:
+        return hit
+    title_order = title_order or (_trading_hit(both) or (None, None))[1]
     seen = [k for k in it.get("gateSeen") or [] if k in ("live-orders", "risk", "trading")]
     if seen:
         return (seen[0], "an earlier note")
@@ -1285,6 +1346,11 @@ def approval_block(it, task_text=""):
         return ("harness", m.group(0) if m else "a harness change in an earlier note")
     if "database" in (it.get("gateSeen") or []):
         return ("database", "an earlier note")
+    # Card gate-label-title-orders: a card about title-company orders stays his menu, with the label of the hard gate that it names.
+    # Before the harness mention, which ends no approval.
+    seen = next((k for k in it.get("gateSeen") or [] if k == "title-order" or GATE_RISK.get(k) in APPROVED_RISKS), None)
+    if title_order or seen:
+        return _named_gate(it, named) or (("title-order", title_order) if title_order else (seen, "an earlier note"))
     m = next((rx.search(card) for kind, rx in words[0] if kind == "harness"), None)
     if m or "harness" in (it.get("gateSeen") or []):
         return ("harness", HARNESS_MENTION + (m.group(0) if m else "an earlier note"))
@@ -1310,7 +1376,7 @@ def keep_gates(it):
     """`mc` calls this at every write: `gateSeen` = the trading gates, the harness and database gates and the owner's no ("owner-no") that
     the title or note of the card named once. Many tools shorten or replace a note, and the next run must still know."""
     seen = [str(k) for k in it["gateSeen"]] if isinstance(it.get("gateSeen"), list) else []
-    block = approval_block({"t": it.get("t"), "n": it.get("n")})
+    block = approval_block({"id": it.get("id"), "t": it.get("t"), "n": it.get("n")})
     if block and block[0] != "unknown" and block[0] not in seen:
         seen.append(block[0])
     if block and block[0] == "harness" and not block[1].startswith(HARNESS_MENTION) and "harness-change" not in seen:

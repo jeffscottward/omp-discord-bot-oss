@@ -751,6 +751,22 @@ def coord_mod(*, deps):
     import mc_coord
     return mc_coord
 
+def bot_run(card, cards, own=None, *, deps):
+    """The Discord bot run (kit/bin/mc_botruns.py) that works on the card now, else None (card
+    autogrind-dup-of-bot-run). A start that such a run asks for itself is never held by that run: `own` is its id
+    (None = OMP_GATE_RUN; launch_queued sets it again for a start that waited in the queue). A job of the
+    card that leaves Boat or the Mac may start again at any time: it asks from its own pane, and only once."""
+    kit = os.path.join(deps.HERE, "..", "kit", "bin")
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    import mc_botruns
+    runs = mc_botruns.active(deps._now_ms()) if card else []
+    if not runs:
+        return None
+    c = next((x for x in cards if x.get("id") == card), None)
+    run = mc_botruns.run_of(card, c, runs, mc_botruns.starts(deps.SPAWNED), own=os.environ.get("OMP_GATE_RUN") if own is None else own)
+    return None if run and (card, os.environ.get("HERDR_PANE_ID")) in _moved_panes() else run
+
 def claim_holder(card, all_panes, cards, *, deps):
     """The pane of a live claim of the card (mc_coord.split_live: no receipt since the claim, beat in 30 min, card
     not done) whose pane (or tab) still exists in Herdr, else None (card sweep-dup-live-job, 2026-11-05).
@@ -809,8 +825,9 @@ def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     running and its job names a live pane/tab that is not a dead_tab, (2) a pane mc-spawn started for the card works (pane_busy) or is
     younger than LAUNCH_HOLD_S, with no done/failed receipt since (a blocked receipt does not end it while that pane
     is busy: the job got its answer and works on), (3) a live claim of the card names an existing pane
-    (claim_holder; card sweep-dup-live-job), or (4) another mc-spawn for the card is between its checks and its
-    spawned.jsonl record (reservation). The pane of a Mac job that went back to the rig is no live job.
+    (claim_holder; card sweep-dup-live-job), (4) another mc-spawn for the card is between its checks and its
+    spawned.jsonl record (reservation), or (5) a Discord bot run works on it (bot_run). The pane of a Mac job that went
+    back to the rig is no live job.
     Caller holds slots_lock."""
     if not card:
         return None
@@ -855,7 +872,13 @@ def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
         if hit:
             return hit
     r = next((r for r in _call(deps, "reservations", reservations, skip_qid=skip_qid) if r.get("card") == card and r.get("pid") != os.getpid()), None)
-    return f"starting: {r.get('label')}" if r else None
+    if r:
+        return f"starting: {r.get('label')}"
+    run = None if c and c.get("s") == "done" else _call(deps, "bot_run", bot_run, card, cards)
+    if run:
+        import mc_botruns
+        return mc_botruns.label(run)
+    return None
 
 def coord_guard(args, all_panes, text, *, deps):
     """Card agent-coordination-protocol. Refuse a spawn whose card already has a live job (EXIT_DUPLICATE) or whose
@@ -878,6 +901,10 @@ def coord_guard(args, all_panes, text, *, deps):
         dup = _call(deps, "card_live_job", card_live_job, args.card, all_panes, cards, skip_qid=args.queue_id)
         if dup:
             c = next((x for x in cards if x.get("id") == args.card), {})
+            import mc_botruns
+            if dup.startswith(mc_botruns.LABEL):
+                return EXIT_DUPLICATE, (f"mc-spawn: refused: card {args.card} already has a live job ({dup}). One live job "
+                                        "per card. Wait until that run ends, or stop it with ❌ Stop in its channel, then spawn again.")
             link = fc.channel_link(dup if deps.PANE_ID.match(str(dup)) else None, c)
             return EXIT_DUPLICATE, (
                 f"mc-spawn: refused: card {args.card} already has a live job ({dup}"
@@ -1076,4 +1103,4 @@ def _abort_started_moved(args, tab, pane, p=None, wt_created=False, boat_launche
     print(why, file=sys.stderr)
 
 _PURE_EXPORTS = ('LANE_PAUSE_NOTES', 'LANE_PAUSE_OTHER', '_STALE_PLANNED_QUIET_S', 'NEON_DEFAULTS', 'CLAUDE_ONLY_RE', 'EXIT_MOVED', 'EXIT_DUPLICATE', 'EXIT_CLAIMED', 'EXIT_ARCHIVED', 'EXIT_BOAT_ONLY', 'EXIT_FRESH_CAP', 'EXIT_DISK_LOW', 'FRESH_ATTEMPT_CAP', 'TAGS_LINE')
-_STATEFUL_EXPORTS = ('_job_ctx', '_drop_spawned_row', '_slot_recorded', 'wait_omp', '_close_tab', '_stopped_since', 'omp_start_failed', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'slot_snapshot', 'spawned_rows', 'slot_worker_panes', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'lane_hold', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')
+_STATEFUL_EXPORTS = ('bot_run', '_job_ctx', '_drop_spawned_row', '_slot_recorded', 'wait_omp', '_close_tab', '_stopped_since', 'omp_start_failed', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'slot_snapshot', 'spawned_rows', 'slot_worker_panes', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'lane_hold', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')

@@ -85,6 +85,11 @@ from mc_autogrind_text import (
     that_choice_cut,
 )
 
+# The note that mc-spawn writes on a queued card which a park note holds (mc_spawn_queue.py). Only at the start: "⏪ before:" quotes an old one.
+PARK_HOLD_NOTE = re.compile(r"^\W*mc-spawn queue did not start this sweep hand-off \([^\n]{0,200}?\): autogrind's owner/risk rule holds it: "
+                            r"owner gate in a park note: ([^\n]{1,120}?)( \(record it: [^)\n]*\))?\. Start it by hand ")
+_TRADING_LABELS = {mc_gates.GATE_LABEL[k] for k in ("live-orders", "risk", "trading")}
+
 
 def _call(deps, name, default_fn, *args, **kwargs):
     """Dispatch intra-module calls through deps so monkeypatches and pure-DI fakes both work."""
@@ -961,6 +966,11 @@ def skip_reason(c, ctx, *, deps):
     # job off a backlog card within minutes (card autoclear-parked-r20-stale-job).
     if (job_state in ("unit", "unknown", "live") or (job_state == "stale" and c.get("s") != "planned")) and not ro and _gate(ctx, "job"):
         return "already running" if c.get("s") == "running" else f"already has a job ({', '.join(job_refs[:3])})"
+    # Card autogrind-dup-of-bot-run: a Discord bot run has no pane. The mc-spawn queue makes this check itself. own="":
+    # an autogrind pass inside a bot run does not start that run's card either.
+    bot_run = None if ro else deps.SP.bot_run(cid, [c], own="")
+    if bot_run and _gate(ctx, "job"):
+        return f"a Discord bot run works on it now ({bot_run['id']})"
     ext_val = c.get("ext")
     if not ro and ((ext_val is not False and bool(str(ext_val or "").strip())) or _hit(ctx, deps.EXTERNAL_NOTE, note)) and _gate(ctx, "external"):
         return "external wait"
@@ -1059,6 +1069,11 @@ def skip_reason(c, ctx, *, deps):
     area_root = str(c.get("area") or "").strip().lower().split(":", 1)[0].strip()
     trading_stack = (stack == "trading") or (stack not in deps.VERTEX_STACKS and area_root == "trading")
     vertex_stack = (not trading_stack) and (stack in deps.VERTEX_STACKS or area_root in deps.VERTEX_STACKS)
+    # Card gate-label-title-orders: mc-spawn replaces the park note with the hold reason, so the reason itself must hold the card again.
+    # An approval cuts its words "owner gate" above; the trading labels hold by their own words below.
+    held = None if auto_ok else _hit(ctx, PARK_HOLD_NOTE, clean_note)
+    if held and held.group(1) not in _TRADING_LABELS and _gate(ctx, "park-gate"):
+        return f"owner gate in a park note: {held.group(1)}{held.group(2) or ''}"
     if not auto_ok and (_hit(ctx, PARKED_TEXT, clean_note) or _hit(ctx, PARKED_TEXT, title)
                         or (c.get("s") == "backlog" and _hit(ctx, OWNER_NOTE, clean_note))):
         if _hit(ctx, OWNER_INPUT, title + "\n" + clean_note) and _gate(ctx, "owner-input"):
@@ -1077,8 +1092,10 @@ def skip_reason(c, ctx, *, deps):
                 ctx["explain"]["hit"] = f"park note + gate word «{g[1][:60]}»"
             if g[0] == "public-contact":  # no risk value holds this one, so the reason names none
                 return f"owner gate in a park note: {mc_gates.PUBLIC_CONTACT_LABEL}"
-            return (f"owner gate in a park note: {getattr(deps, "mc_gates", mc_gates).GATE_LABEL.get(g[0], g[0])} "
-                    f"(record it: mc field {cid} risk {getattr(deps, "mc_gates", mc_gates).GATE_RISK.get(g[0], '<gate risk>')})")
+            gates = getattr(deps, "mc_gates", mc_gates)
+            risk = "arming" if g[0] == "trading" else gates.GATE_RISK.get(g[0])
+            return (f"owner gate in a park note: {gates.GATE_LABEL.get(g[0], g[0])}"
+                    + (f" (record it: mc field {cid} risk {risk})" if risk else ""))
     if not ro:
         if reconciled_wait_over and not time_wait_cleared:
             pre_wait, post_wait = getattr(deps, "mc_releasable", mc_releasable).split_reconciled_wait_note(clean_note)

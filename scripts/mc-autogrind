@@ -1282,7 +1282,9 @@ def start_now(cid, spawn=None, approve=None, mc_run=None, arm=False, disarm=Fals
     else:  # its own unit: a bot restart never kills a half-made job; --wait returns mc-spawn's own exit code
         unit = "mc-startnow-" + re.sub(r"[^A-Za-z0-9_.-]", "-", cid)[:60] + f"-{int(time.time())}"
         cmd = ["systemd-run", "--user", "--collect", "--quiet", "--wait", "--pipe", "--unit", unit, "-p", "KillMode=process",
-               f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=HOME={HOME}"] + cmd
+               f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=HOME={HOME}",
+               # card autogrind-dup-of-bot-run: a bot run that starts the card it works on must not refuse its own start
+               *([f"--setenv=OMP_GATE_RUN={run}"] if (run := os.environ.get("OMP_GATE_RUN")) else [])] + cmd
     t0 = SP._now_ms()
     try:
         p = (spawn or (lambda a: subprocess.run(a, capture_output=True, text=True, timeout=240, stdin=subprocess.DEVNULL)))(cmd)

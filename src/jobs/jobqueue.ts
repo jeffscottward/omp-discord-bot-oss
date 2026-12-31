@@ -14,6 +14,7 @@ import { agentState, editorEmpty, parseAgentPane, sessionIdle, statusBarIdle } f
 import { mirrorPaneMachine } from "../machines/mirror-pane.machine.ts";
 import { paneFacts } from "./quickreply.ts";
 import { channelMention } from "../format/mention.ts";
+import type { OwnerTurnState } from "../board/queuestate.ts";
 
 const FILE = "src/jobqueue.ts";
 
@@ -63,6 +64,10 @@ export type QueuedItem = {
   question?: string;
   kind?: "ask" | "picture" | "shadow";
   shadowLine?: string;
+  /** Card bot-run-hold-edge-cases: the owner turn (its cards), for the run that starts when the job ends first. */
+  turn?: OwnerTurnState;
+  /** The failed bot job that this message runs again: its retry record ends when that run starts. */
+  retryOf?: number;
   livePause?: boolean;
   held?: boolean;
   deliveryAttempts?: number;

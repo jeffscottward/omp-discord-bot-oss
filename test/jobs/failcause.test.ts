@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyFailure, failureText, HEAL_RETRY_DELAYS_MS, RetryLedger, shouldAutoRetry } from "../../src/jobs/failcause.ts";
+import { classifyFailure, failureText, HEAL_RETRY_DELAYS_MS, RetryLedger, runsAgainText, shouldAutoRetry } from "../../src/jobs/failcause.ts";
 
 describe("classifyFailure (UX item 7)", () => {
   // Real error texts from the bridge session logs, 2026-10-12..22.
@@ -88,4 +88,15 @@ t2("rate errors retry after a growing cool-down, also after tool calls", () => {
   e2(autoRetryDelay(c, 0, 2, 0)).toBe(RATE_RETRY_DELAYS_MS[2]);
   e2(autoRetryDelay(c, 0, RATE_RETRY_DELAYS_MS.length, 0)).toBeUndefined();
   const l = new Ledger2(); l.add("m"); l.add("m"); e2(l.count("m")).toBe(2);
+});
+
+test("runsAgainText: the failure message no longer offers a retry that will not come", () => {
+  const c = classifyFailure("Error: 429 Too Many Requests", 1);
+  for (const text of [failureText(c, "x", 20_000, 2), failureText(c, "x", 60_000), failureText(c, "x")]) {
+    const after = runsAgainText(text, "↩️ Moved to $& **b**.");
+    expect(after).toContain("↩️ Moved to $& **b**.");
+    expect(after).toContain("Last output");
+    expect(after).not.toMatch(/Force retry|Cooling down/);
+  }
+  expect(runsAgainText("other text", "line")).toBe("other text\nline");
 });

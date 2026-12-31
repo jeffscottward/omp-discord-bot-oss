@@ -487,6 +487,8 @@ def queue_entry(args, stack, ws, attempts=0, *, deps):
             "slug": args.slug, "base": args.base, **({"model": qm} if (qm := (args.queue_spilled_from if getattr(args, "queue_spilled_from", None) is not None else getattr(args, "model", None))) else {}), **({"boat": args.boat} if getattr(args, "boat", None) else {}), **({"rigNeed": args.rig_need} if getattr(args, "rig_need", None) else {}), "workspace": ws, "no_worktree": bool(args.no_worktree),
             "attempts": attempts, **({"alerted": args.queue_alerted} if getattr(args, "queue_alerted", 0) else {}),
             **({"handoff": handoff} if handoff else {}),
+            # card autogrind-dup-of-bot-run: the Discord bot run that asked for this start does not hold it (bot_run)
+            **({"byRun": run} if (run := os.environ.get("OMP_GATE_RUN")) else {}),
             **({"isolate": iso} if (iso := getattr(args, "isolate", None)) and iso != "auto" else {}),
             # card boat-only-guard-and-watchdog: only a cardless start keeps the flag on its row; with a card the
             # drain re-reads the card field each tick (the owner can lift the rule while the entry waits)
@@ -908,24 +910,27 @@ def launch_queued(r, *, deps):
     """Start a queued spawn in its own transient --user unit (KillMode=process): the mc-tick oneshot ends at once,
     and the spawn's detached channel waiter must survive both."""
     cmd = _call(deps, "queued_cmd", queued_cmd, r)
+    env = {k: v for k, v in os.environ.items() if k != "OMP_GATE_RUN"}
+    if r.get("byRun"):
+        env["OMP_GATE_RUN"] = str(r["byRun"])
     if deps.LAUNCHER:
         full = [deps.LAUNCHER] + cmd
     else:
         unit = "mc-spawn-q-" + re.sub(r"[^A-Za-z0-9_.-]", "-", r["id"])
         full = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit, "-p", "KillMode=process",
                 f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=HOME={deps.HOME}"] + [
-                    f"--setenv={k}={os.environ[k]}"
-                    for k in ("MC_SPAWN_MAX_TABS", "MC_MAC_OVERFLOW", "MC_MAC_HOST", "MC_MAC_MAX_JOBS",
+                    f"--setenv={k}={env[k]}"
+                    for k in ("OMP_GATE_RUN", "MC_SPAWN_MAX_TABS", "MC_MAC_OVERFLOW", "MC_MAC_HOST", "MC_MAC_MAX_JOBS",
                               "MC_RIG_OVERFLOW_CAP", "MC_SPAWN_STATE", "MC_CROSS_MODEL_REVIEW",
                               "MC_BOAT_RESEARCH_LEAST_SECRETS",
                               "MC_PROVIDERS_JSON", "MC_NEON_LANE_JSON",
                               "MC_DISK_GUARD", "MC_DISK_PATH", "MC_DISK_MIN_FREE_GIB", "MC_DISK_WARN_FREE_GIB",
                               "MC_DISK_HARD_FLOOR_GIB", "MC_BTRFS_MIN_UNALLOC_GIB", "MC_BTRFS_WARN_UNALLOC_GIB",
                               "MC_BTRFS_HARD_FLOOR_GIB")
-                    if os.environ.get(k)
+                    if env.get(k)
                 ] + cmd
     try:
-        p = subprocess.run(full, capture_output=True, text=True, timeout=20)
+        p = subprocess.run(full, capture_output=True, text=True, timeout=20, env=env)
         return p.returncode == 0, (p.stderr or p.stdout).strip()[:300]
     except Exception as e:
         return False, str(e)[:300]
@@ -1360,6 +1365,12 @@ def drain_queue(dry_run=False, *, deps):
                     drop.append((r, f"risk gate: {gate}"))
                     gated.append((r, gate))
                     continue
+            run = deps.bot_run(r.get("card"), cards, own=r.get("byRun") or "")
+            if run:
+                # Card autogrind-dup-of-bot-run: the start would be refused (exit 7) and use up an attempt.
+                print(f"mc-spawn --drain-queue: {r.get('label')} waits: Discord bot run {run['id'] or '?'} works on its card")
+                keep.append(r)
+                continue
             held = _call(deps, "queued_claims_held", queued_claims_held, r, cards, all_panes)
             if held:  # card agent-coordination-protocol: waits in place; it takes no slot and blocks no other entry
                 print(f"mc-spawn --drain-queue: {r.get('label')} waits: {held}")
