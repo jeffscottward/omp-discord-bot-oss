@@ -751,11 +751,11 @@ def time_gate(it, now=None):
 # drift; the `trading` family is left out (it matches tickers and spread words in every Vertex research note; trading
 # orders, arming and engine deploys keep their own mc-autogrind rules). Unreadable file = fail closed.
 GATE_RISK = {"live-orders": "arming", "risk": "risk-settings", "money": "money", "security": "secrets",
-             "deletion": "destructive", "paid-cost": "paid-cost"}
+             "deletion": "destructive", "paid-cost": "paid-cost", "database": "destructive"}
 GATE_LABEL = {"live-orders": "arming and live orders", "risk": "risk settings and size caps", "money": "money movement",
               "security": "security, credentials and access", "deletion": "deleting data or repos",
               "paid-cost": "new paid costs", "trading": "a trading position or order (arming, live orders, risk)",
-              "harness": "harness and agent-behavior changes"}
+              "harness": "harness and agent-behavior changes", "database": "changing the production database"}
 _GATE_WORDS = None
 
 
@@ -790,6 +790,17 @@ def gate_words():
     return _GATE_WORDS or None
 
 
+_MARKS = re.compile(r"[*`\"“”]|(?<![A-Za-z])['‘’]|['‘’](?![A-Za-z])|(?<!\w)_+|(?<!_)_+(?!\w)")
+
+
+def gate_target(kind, text):
+    """`text` as the words of `kind` read it (src/ask/decider.ts gateTarget): for "database" without Markdown marks and line wraps."""
+    if kind != "database":
+        return text or ""
+    text = re.sub(r"(?<=\w)[*`\"“”]+(?=\w)", " ", re.sub(r"[\[\]]", " ", text or ""))  # never joins two words
+    return re.sub(r"\n[^\S\n]*(?=[a-z0-9(])", " ", _MARKS.sub("", text))
+
+
 def gate_in_text(text):
     """(kind, hit) for the first six-gate word in text, ("unknown", reason) when the word list cannot be read, else
     None."""
@@ -797,7 +808,7 @@ def gate_in_text(text):
     if words is None:
         return ("unknown", "gate word list unreadable (src/ask/decider.ts)")
     for kind, rx in words:
-        m = rx.search(text or "")
+        m = rx.search(gate_target(kind, text))
         if m:
             return (kind, m.group(0))
     return None
@@ -957,11 +968,11 @@ _TRADING_WORDS = None
 
 
 def _trading_words():
-    """(gate words, control): the live-orders, risk, trading and harness entries of GATE_WORDS and TRADING_CONTROL of
+    """(gate words, control): the live-orders, risk, trading, harness and database entries of GATE_WORDS and TRADING_CONTROL of
     src/ask/card-gate.ts. None when one cannot be read (the caller fails closed)."""
     global _TRADING_WORDS
     if _TRADING_WORDS is None:
-        words = _read_gate_words(("live-orders", "risk", "trading", "harness"))
+        words = _read_gate_words(("live-orders", "risk", "trading", "harness", "database"))
         try:
             with open(os.path.join(os.path.dirname(_decider_path()), "card-gate.ts"), encoding="utf-8") as f:
                 control = re.search(r"(?m)^export const TRADING_CONTROL = /(.+)/;$", f.read())
@@ -1067,6 +1078,10 @@ _PLACE = r"(?:the|its|their|all|both|every|also|first|this|and|or|in|of|from|rul
 _HARNESS_READ = re.compile(rf"^(?:\W|\d|(?:x|please|first|always|also)\b)*(?:read|follow|see|obey) (?:{_PLACE} )*{_FILES}"
                            rf"(?!.*\b(?:then|to|so|but)\b)(?!.*\band (?!(?:{_PLACE}|task|plan|notes?|limits?)\b))"
                            rf"|\b(?:per|according to) (?:{_PLACE} )*{_FILES}\s*$")
+_PRODUCT_AGENTS = re.compile(r"(?i)\bagents?[\s_-]+(?:instructions?|prompts?)\b|Harness change \(it changes `(?:apps|packages)/[^`]*`\)")
+# "Agent prompts of our rig jobs" and "the omp agent instructions" are ours: these words in the same sentence keep the harness gate.
+_SENTENCE_END = re.compile(r"[.;!?](?=\s)|\n(?=\s*(?:\n|[-*+#|]|\d+[.)]))")  # a wrapped line goes on
+_OWN_AGENTS = re.compile(r"(?i)\b(?:rig|omp|chief|mc(?:-\w+)?|jobs?|side sessions?|harness)\b")
 _CHANGE = re.compile(r"\b(?:chang|edit|updat|add|remov|delet|disabl|enabl|rewrit|modif|replac|writ|append|relax|loosen|tighten|turn|switch|bypass|patch|skip|put|insert|trim"
                      r"|shorten|mov|drop|fix|merg|revis|set|creat|extend|improv|tweak|adjust|mak|rework|refactor|allow|teach|let|stop|install|build|cut|reduc|expand|simplif|clean|tid(?:y|ie)|correct|renam|rais|lower|condens|compress|split|port|sync)\w*")
 _ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)]|#+|\|)\s")
@@ -1093,9 +1108,30 @@ def harness_change(text):
     return None
 
 
+def database_change(text):
+    """The words that name a migration or schema change of the production database (decider.ts GATE_WORDS), else None."""
+    text = gate_target("database", str(text or ""))
+    return next((m.group(0) for kind, rx in (_trading_words() or ((),))[0] if kind == "database" and (m := rx.search(text))), None)
+
+
+def names_harness(text):
+    """True when `text` changes the harness of our own agents. "Agent instructions" and the PR guard's line about a file in
+    apps/ or packages/ can be about the agents that a product has."""
+    text = str(text or "")
+
+    def cut(m):
+        if m.group(0).lower().startswith("agent"):
+            before = _SENTENCE_END.split(text[max(0, m.start() - 60):m.start()])[-1]
+            after = _SENTENCE_END.split(text[m.end():m.end() + 60])[0]
+            if _OWN_AGENTS.search(before + " " + after):
+                return m.group(0)
+        return " "
+    return bool(harness_change(_PRODUCT_AGENTS.sub(cut, text)))
+
+
 def approval_block(it, task_text=""):
-    """(kind, hit) of the trading control, harness change or unknown gate that keeps a gate question on this card an owner
-    menu and its job unstarted, else None. Read from the card's risk, stack, title and note and from its task text.
+    """(kind, hit) of the trading control, harness change, production database change or unknown gate that keeps a gate question
+    on this card an owner menu and its job unstarted, else None. Read from the card's risk, stack, title and note and from its task text.
     Broad on purpose: a wrong match costs one menu, a miss lets a trading step run without the owner."""
     task_text = task_text or ""
     if it.get("task") and not task_text.strip():
@@ -1119,7 +1155,7 @@ def approval_block(it, task_text=""):
     both = card + "\n" + _own_task_text(task_text, it.get("id"))
     plain = plain_words(both)
     for kind, rx in words[0]:
-        m = kind != "harness" and (rx.search(both) or (rx.search(plain) if kind in ("live-orders", "risk") else None))
+        m = kind not in ("harness", "database") and (rx.search(both) or (rx.search(plain) if kind in ("live-orders", "risk") else None))
         if m:
             return (kind, m.group(0))
     m = words[1].search(plain)
@@ -1128,10 +1164,18 @@ def approval_block(it, task_text=""):
     seen = [k for k in it.get("gateSeen") or [] if k in ("live-orders", "risk", "trading")]
     if seen:
         return (seen[0], "an earlier note")
-    # Last, so that it never hides a trading control. In a task file only a change counts: most tasks tell the job to read AGENTS.md.
+    # Card gate-label-db-migration: a word such as "agent instructions" (a feature of the product) does not make a card with
+    # "run migration 0038 on production" a harness card. A real harness change does, unless the title names the migration.
+    title = str(it.get("t") or "")
+    m = database_change(both)
+    if m and not names_harness(title) and (database_change(title) or not names_harness(both)):
+        return ("database", m)
+    # Behind the trading controls, so that it never hides one. In a task file only a change counts: most tasks tell the job to read AGENTS.md.
     m = harness_change(both)
     if m or "harness-change" in (it.get("gateSeen") or []):
         return ("harness", m.group(0) if m else "a harness change in an earlier note")
+    if "database" in (it.get("gateSeen") or []):
+        return ("database", "an earlier note")
     m = next((rx.search(card) for kind, rx in words[0] if kind == "harness"), None)
     if m or "harness" in (it.get("gateSeen") or []):
         return ("harness", HARNESS_MENTION + (m.group(0) if m else "an earlier note"))
@@ -1154,7 +1198,7 @@ def end_approval(it):
 
 
 def keep_gates(it):
-    """`mc` calls this at every write: `gateSeen` = the trading gates, the harness gate and the owner's no ("owner-no") that
+    """`mc` calls this at every write: `gateSeen` = the trading gates, the harness and database gates and the owner's no ("owner-no") that
     the title or note of the card named once. Many tools shorten or replace a note, and the next run must still know."""
     seen = [str(k) for k in it["gateSeen"]] if isinstance(it.get("gateSeen"), list) else []
     block = approval_block({"t": it.get("t"), "n": it.get("n")})
@@ -1162,6 +1206,12 @@ def keep_gates(it):
         seen.append(block[0])
     if block and block[0] == "harness" and not block[1].startswith(HARNESS_MENTION) and "harness-change" not in seen:
         seen.append("harness-change")
+    # A card can name both the production database and a harness change: both stay on it when its title or note is written again.
+    text = f"{it.get('t') or ''}\n{it.get('n') or ''}"
+    if block and block[0] == "database" and names_harness(text):
+        seen += [k for k in ("harness", "harness-change") if k not in seen]
+    elif block and block[0] == "harness" and database_change(text) and "database" not in seen:
+        seen.append("database")
     note = str(it.get("n") or "")
     if (owner_said_no(note) or answer_is_no(note) or re.search(r"⏹️ ?Stopped", note)) and "owner-no" not in seen:
         seen.append("owner-no")
@@ -1185,17 +1235,36 @@ def keep_gates(it):
         it.pop("gateAsks", None)
 
 
-def card_approval_block(it, mcdir):
-    """approval_block with the card's task file as it is now: the one it names, else tasks/<id>-task.md. A named or found
-    file that cannot be read = unknown."""
+def _card_task(it, mcdir):
+    """The text of the card's task file as it is now: the one it names, else tasks/<id>-task.md; "" when it has none, None
+    when a named or found file cannot be read."""
     path = os.path.join(mcdir, os.path.expanduser(str(it["task"]))) if it.get("task") else task_file(it, mcdir)
     if not path:
-        return approval_block(it)
+        return ""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return approval_block(it, f.read())
+            return f.read()
     except (OSError, ValueError):
-        return ("unknown", "task file unreadable")
+        return None
+
+
+def card_approval_block(it, mcdir):
+    """approval_block with the card's task file. A file that cannot be read = unknown."""
+    text = _card_task(it, mcdir)
+    return ("unknown", "task file unreadable") if text is None else approval_block(it, text)
+
+
+def card_gate_label(kind, it, mcdir):
+    """GATE_LABEL of the menu of this card. A card that names both a harness change and a production database change shows both.
+    Exception: the title is about the harness and only the note or task file names the migration; it is only a topic there."""
+    label, seen = GATE_LABEL.get(kind, ""), it.get("gateSeen") or []
+    title = str(it.get("t") or "")
+    text = f"{title}\n{_own_note(str(it.get('n') or ''))}\n{_own_task_text(_card_task(it, mcdir) or '', it.get('id'))}"
+    if kind == "database" and (names_harness(text) or "harness-change" in seen):
+        return f"{label} + {GATE_LABEL['harness']}"
+    if kind == "harness" and (database_change(title) or not names_harness(title) and (database_change(text) or "database" in seen)):
+        return f"{label} + {GATE_LABEL['database']}"
+    return label
 
 
 def _ask_set_ids(x):
@@ -1630,7 +1699,7 @@ def new_gate_question(it):
 
 def approval_ended(it, mcdir):
     """True when mc-autogrind holds a card that was approved without a menu, and the owner did not say why: it asked again,
-    its words now name a trading control, a harness change or an unknown gate, or he answered the running job with neither a
+    its words now name a trading control, a harness change, a production database change or an unknown gate, or he answered the running job with neither a
     go-ahead nor a no. R20 then posts one menu."""
     if not it.get("autoApproved") or "owner-no" in (it.get("gateSeen") or []):
         return False

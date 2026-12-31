@@ -1,7 +1,7 @@
 {
   "root": "src",
   "moduleCount": 248,
-  "edgeCount": 747,
+  "edgeCount": 746,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -157,6 +157,10 @@
       "lines": 617
     },
     {
+      "path": "src/ask/decider.ts",
+      "lines": 612
+    },
+    {
       "path": "src/machines/card-lifecycle.machine.ts",
       "lines": 603
     },
@@ -174,10 +178,6 @@
     },
     {
       "path": "src/ask/askgate.ts",
-      "lines": 586
-    },
-    {
-      "path": "src/ask/decider.ts",
       "lines": 586
     },
     {
@@ -216,7 +216,7 @@
     },
     "src/ask": {
       "modules": 27,
-      "lines": 8613
+      "lines": 8637
     },
     "src/board": {
       "modules": 27,
@@ -686,8 +686,7 @@
         "src/core/turbo-log.ts"
       ],
       "importedBy": [
-        "src/ask/decider.ts",
-        "src/ask/routing-trial.ts"
+        "src/ask/decider.ts"
       ]
     },
     {
@@ -707,7 +706,7 @@
     {
       "path": "src/ask/decider.ts",
       "cluster": "src/ask",
-      "lines": 586,
+      "lines": 612,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/card-gate.ts",
@@ -806,11 +805,10 @@
     {
       "path": "src/ask/routing-trial.ts",
       "cluster": "src/ask",
-      "lines": 350,
+      "lines": 348,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/decider-format.ts",
-        "src/ask/decider-gates.ts",
         "src/ask/decider.ts",
         "src/core/turbo-log.ts"
       ],
@@ -4425,11 +4423,6 @@
     },
     {
       "from": "src/ask/routing-trial.ts",
-      "to": "src/ask/decider-gates.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/ask/routing-trial.ts",
       "to": "src/ask/decider.ts",
       "typeOnly": false
     },
@@ -7865,7 +7858,7 @@
       "kit/bin"
     ],
     "moduleCount": 97,
-    "totalLines": 83284,
+    "totalLines": 83358,
     "edgeCount": 275,
     "topLevelEdgeCount": 204,
     "lazyEdgeCount": 71,
@@ -7925,16 +7918,16 @@
         "lines": 2196
       },
       {
+        "path": "kit/bin/mc-autoclear",
+        "lines": 2109
+      },
+      {
         "path": "kit/bin/mc-stallheal",
         "lines": 2108
       },
       {
-        "path": "kit/bin/mc-autoclear",
-        "lines": 2104
-      },
-      {
         "path": "scripts/mc_gates.py",
-        "lines": 1948
+        "lines": 2017
       },
       {
         "path": "scripts/mc-unblock",

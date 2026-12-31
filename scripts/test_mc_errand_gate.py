@@ -505,6 +505,20 @@ for x_ in ("Update AGENTS.md too.", "Raise the daily loss limit."):
     c = {**card("newh"), "n": card("newh")["n"] + " " + x_}
     a = decide(c, time.time() + 600)
     check(ag.skip_reason(c, dict(agctx)) is not None and kinds(a) == ["decisions"] and not json.loads(a[0][1][4]).get("approve"), f"held after the approval, and he gets a menu: {x_} {a}")
+# Card gate-label-db-migration: the bot approved gr-parity-messages-merge (a production migration) on 2026-12-30.
+for x_ in ({"t": "Run migration 0037_message_features in production (needs the owner's database login)"}, {"n": card("newh")["n"] + " Then the production migration."}):
+    c = {**card("newh"), **x_}
+    a = decide(c, time.time() + 600)
+    check(ag.skip_reason(c, dict(agctx)) is not None and kinds(a) == ["decisions"]
+          and json.loads(a[0][1][4])["gate"] == "database" and not json.loads(a[0][1][4]).get("approve"), f"a production migration ends the approval: {x_} {a}")
+c = {"id": "z", "t": "Run migration 0038 on production", "n": "Change AGENTS.md first."}
+mc_gates.keep_gates(c)
+check(c["gateSeen"] == ["database", "harness", "harness-change"], f"the harness change of a database card stays on it: {c}")
+c = {"id": "z", "t": "Finish PR #350", "n": "Run migration 0038 on production. It adds the agent instructions of the own AI agents."}
+mc_gates.keep_gates(c)
+c["n"] = "Needs owner approval: login."
+mc_gates.keep_gates(c)
+check(c["gateSeen"] == ["database"] and mc_gates.approval_block(c)[0] == "database", f"words about the agents of a product leave no harness mark: {c}")
 mc("add", "news", "backlog", "infra", "Move the job host", "--risk", "service-deploy", "--", "Needs owner approval: new API key for the page.")
 run_r20("news", post=bot())
 mc("field", "news", "autostart", "1")

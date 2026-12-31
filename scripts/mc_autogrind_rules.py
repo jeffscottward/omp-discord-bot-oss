@@ -596,7 +596,7 @@ def owner_gate_words(title, note, ctx, card_id=None, vertex=False, *, deps):
     counts, so no quoted_cut). ("unknown", ...) = the word list is unreadable.
     Card autogrind-vertex-only-block-live-arm: on Vertex cards, broad `live-orders`/`risk` park-note words ("drawdown",
     "sizing", "armed pill") hold only when the text actually triggers live-arm / live-order / risk-cap rules; money,
-    security, deletion and paid-cost gates still come straight from mc_gates.gate_in_text."""
+    security, deletion, database and paid-cost gates still come straight from mc_gates.gate_in_text."""
     clean_note = strip_self_holds(note, is_note=True, card_id=card_id)
     clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), card_id), is_note=False)
     combined = cut_links(title + "\n" + clean_note) + "\n" + risk_text(affirmative(cut_links(clean_task)))
@@ -606,7 +606,7 @@ def owner_gate_words(title, note, ctx, card_id=None, vertex=False, *, deps):
     if words is None:
         return ("unknown", "gate word list unreadable (src/ask/decider.ts)")
     for kind, rx in words:
-        m = rx.search(combined)
+        m = rx.search(getattr(deps, "mc_gates", mc_gates).gate_target(kind, combined))
         if not m:
             continue
         if kind in ("live-orders", "risk"):
@@ -1118,9 +1118,9 @@ def skip_reason(c, ctx, *, deps):
     if c.get("autoApproved"):
         g_ = getattr(deps, "mc_gates", mc_gates)  # a queued brief or resume text can be older than the task file: read both
         blocks = (g_.approval_block(c, ctx.get("taskText") or ""), g_.card_approval_block(c, deps.MCDIR))
-        if any(b and b[0] == "harness" and not b[1].startswith(g_.HARNESS_MENTION) for b in blocks) and _gate(ctx, "owner-input"):
+        if any(b and b[0] in ("harness", "database") and not b[1].startswith(g_.HARNESS_MENTION) for b in blocks) and _gate(ctx, "owner-input"):
             return "the approval without a menu has ended (waits for the owner)"
-        block = next((b for b in blocks if b and b[0] != "harness"), None)
+        block = next((b for b in blocks if b and b[0] not in ("harness", "database")), None)
         if block and _gate(ctx, "arming"):
             if isinstance(ctx.get("explain"), dict):
                 ctx["explain"]["hit"] = f"approved without a menu, but the card names «{block[1][:60]}»"

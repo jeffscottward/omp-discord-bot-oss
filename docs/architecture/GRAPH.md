@@ -5,7 +5,7 @@
 ## Summary
 
 - **Source modules:** 248
-- **Internal dependency edges:** 747
+- **Internal dependency edges:** 746
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 51
 
@@ -14,7 +14,7 @@
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
 | `src` | 5 | 10805 |
-| `src/ask` | 27 | 8613 |
+| `src/ask` | 27 | 8637 |
 | `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
@@ -118,12 +118,12 @@ None (0 strongly connected components of size > 1).
 | `src/core/model-resolver.ts` | 632 |
 | `src/format/outbound.ts` | 620 |
 | `src/format/chartrender.ts` | 617 |
+| `src/ask/decider.ts` | 612 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 600 |
 | `src/security/secretdrop.ts` | 593 |
 | `src/config.ts` | 589 |
 | `src/ask/askgate.ts` | 586 |
-| `src/ask/decider.ts` | 586 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/main/card-ask.ts` | 551 |
@@ -134,7 +134,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 97 (83284 lines)
+- **Python modules (deduped):** 97 (83358 lines)
 - **Internal import edges:** 275 (204 top-level, 71 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
@@ -158,9 +158,9 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc-boat-worker` | 2396 |
 | `scripts/mc_missing_repo.py` | 2297 |
 | `scripts/mc_push_broker.py` | 2196 |
+| `kit/bin/mc-autoclear` | 2109 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `kit/bin/mc-autoclear` | 2104 |
-| `scripts/mc_gates.py` | 1948 |
+| `scripts/mc_gates.py` | 2017 |
 | `scripts/mc-unblock` | 1943 |
 | `scripts/mc_autogrind_text.py` | 1899 |
 | `scripts/mc-harness-evals` | 1809 |

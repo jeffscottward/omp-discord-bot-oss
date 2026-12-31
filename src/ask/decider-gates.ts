@@ -6,7 +6,7 @@
  */
 import type { TurboLogHub } from "../core/turbo-log.ts";
 
-export type GateKind = "live-orders" | "trading" | "risk" | "money" | "security" | "deletion" | "paid-cost" | "harness" | "owner-fact";
+export type GateKind = "live-orders" | "trading" | "risk" | "money" | "security" | "deletion" | "paid-cost" | "harness" | "database" | "owner-fact";
 
 
 export interface DecisionInput {

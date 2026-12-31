@@ -40,6 +40,44 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     expect(gateOf(q("Switch to the paid OpenRouter tier ($20/month)?", ["Yes", "No"]))?.gate).toBe("paid-cost");
   });
 
+  test("a production database migration is its own hard gate (card gate-label-db-migration)", () => {
+    for (const t of [
+      "Run migration 0038 on production, then merge PR #350?", "Run migration 0037_outside_connections in production (needs the owner's database login)?", "Production migration 0038_contact_choices_agents must run first. OK?",
+      "Apply the migrations (3 tables, no delete) to the Example Org production database?", "Prod DB migration tonight?", "On production, run the migration?", "Run this SQL on production?", "Migrate the production database?", "Migrate prod now?",
+      "Make a schema change on the live database?", "Alter the production table?", "db:migrate against prod?",
+      "Run migration 0038 on **production** (password in 1Password)?", "Run migration 0038 on `production` with the database login?", "Run the production\nmigration?", "Run the production  migration?", "Apply migration 0038\nto production?",
+      "Run `supabase db push` on production?", "Run prisma migrate deploy on production?", "Apply 0038_contact.sql to production?", "Execute 0038 on the prod DB?", "Update the production database schema?",
+      "Add a column to the production table?", "Migrate the schema in production?", "Run migration 0038 on the live Supabase project?",
+      "Production\nMigration 0038?", "Run migration 0038 on production's database?", "Run migration 0038 on _production_?", "Migration 0038 is ready. Shall I run it on production?", "npm run migrate on prod?", "Run manage.py migrate on production?", "Run migrate:prod?",
+      "Drop column foo from the production users table?", "Add a column on production?",
+      "Add a column to the users table in production?", "Alter the users table on prod?", "Update the schema in production?", "Update the schema of the production database?", "Push the schema to production?",
+      "Run the migration on the live server?", "Run the migration (production)?", "- [x]Production migration",
+      // Review of 2026-12-30: names between "live" or "on" and the database, a name in front of "prod", marks that join words, two sentences.
+      "Run migration 0038 on the live Example Org database?", "Apply the schema change to the live Example Org database?", "Run the migration on the client's production database?", "Run the migration on Example Org's production database?",
+      "May I add one empty table and one empty column to the live Example Org database?", "Run the migration on the Peña production database?", "Run migration on exampleorg-prod?", "Run the migration on the prod_db?", "Migrate our production Postgres?", "Migrate the Peña production database?", "Change Example Org's production database?",
+      "Run the`production migration`?", "**Next**production migration?", "Approve the “release”production migration?",
+      "Migration passed on staging. Run it on production too?", "Target: production. Run the migration?", "Run the migration? Target: production.", "Run the migration on the live page database?", "Run the migration - prod?", "Run migration 0038 — production?",
+    ]) {
+      expect([t, gateOf(q(t, ["Yes", "No"]))?.gate]).toEqual([t, "database"]);
+      expect([t, classifySet([q(t, ["Yes", "No", OTHER], { recommended: 0 })]).owner]).toEqual([t, true]);
+      expect([t, classifyDecision({ question: t, choice: "Yes", why: "the tests pass" })]).toMatchObject([t, { owner: true, gate: "database" }]);
+    }
+    for (const t of ["Test the migration on staging?", "Move the bot to production?", "Finish the TypeScript migration in the production build?", "The migration is done. Deploy to production?", "Tailwind migration\nDeploy to production?", "Migrate the production site to Next 16?", "Change the live table on the page?", "Update the live page from the database?", "Run the migration on non-prod?", "The migration doc is ready. Deploy the page to production?"])
+      expect([t, gateOf(q(t, ["Yes", "No"]))]).toEqual([t, null]);
+    expect(decide(q("Run the migration now?", ["Yes", "No", OTHER], { recommended: 0, descriptions: ["It goes to the production database", "", ""] }))).toMatchObject({ kind: "owner", gate: "database" });
+    expect(decide(q("Where should migration 0038 run?", ["Production", "Staging", OTHER], { recommended: 0 }))).toMatchObject({ kind: "owner", gate: "database" });
+    for (const [t, opt] of [["Where should the migration run?", "Production"], ["Run the pending migration now?", "Yes, on production"], ["Where do I run the migration? The tests passed.", "Production"], ["Should I run the migration?", "Yes, prod"]] as const) {
+      expect(classifySet([q(t, [opt, "No", OTHER], { recommended: 0 })])).toMatchObject({ owner: true, gate: "database" });
+      expect(classifyDecision({ question: t, choice: opt, why: "the tests pass" })).toMatchObject({ owner: true, gate: "database" });
+    }
+    // A long slug is read fast (the tracker tool reads each note at every write).
+    const t0 = performance.now();
+    for (const t of [`migration${"_ab".repeat(3000)}.`, "migration-".repeat(5000), "migration 0038 ".repeat(5000), "\n ".repeat(20_000), "live a ".repeat(5000), "db: a migrate ".repeat(4000), "migration. run it on a-b.c ".repeat(3000), "db? ".repeat(5000), `a${"_".repeat(32_000)}b`, `migration ${"1".repeat(30_000)}x`]) gateOf(q(t, ["Yes", "No"]));
+    expect(performance.now() - t0).toBeLessThan(500);
+    // A harness question that names one stays a harness question.
+    expect(gateOf(q("🚨⚠️ Change AGENTS.md so that jobs may run a production migration?", ["Yes", "No"]))?.gate).toBe("harness");
+  });
+
   test("a gate word in an option or description counts too (fail-closed)", () => {
     expect(gateOf(q("What next for the flaky CI job?", ["Retry it", "Force-push a fixed branch"]))?.gate).toBe("deletion");
     expect(gateOf({ ...q("How to unblock the scraper?", ["Option A", "Option B"]), descriptions: ["Wait an hour", "Sign in again with your Google account"] })?.gate).toBe("security");

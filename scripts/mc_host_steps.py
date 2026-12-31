@@ -503,7 +503,7 @@ def _text_gate(text: str, *, unit: bool = True) -> tuple[str, str] | None:
             return gate, m.group(0)
     g = mc_gates.gate_in_text(text)
     if g:
-        kind = {"security": "keys", "money": "money", "paid-cost": "money", "deletion": "data",
+        kind = {"security": "keys", "money": "money", "paid-cost": "money", "deletion": "data", "database": "data",
                 "harness": "harness"}.get(g[0], "unclear")
         return kind, g[1]
     return None

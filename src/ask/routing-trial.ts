@@ -17,9 +17,8 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TurboLogHub } from "../core/turbo-log.ts";
 import { type AskQuestion, isOtherOption } from "./ask.ts";
-import { classifySet, GATE_WORDS, gateOf, type SetContext, type SetVerdict } from "./decider.ts";
+import { classifySet, GATE_WORDS, gateOf, gateTarget, type SetContext, type SetVerdict } from "./decider.ts";
 import { proseTail, questionKey } from "./decider-format.ts";
-import { stripNonAgentHarness } from "./decider-gates.ts";
 
 export const TRIAL_CHANGES = ["one-word-security", "chief-answers-dev", "harness-scope"] as const;
 export type TrialChange = (typeof TRIAL_CHANGES)[number];
@@ -141,9 +140,8 @@ const GATES = GATE_WORDS.map(([gate, rx]) => ({ gate: gate as string, rx: new Re
 
 /** Every hard-gate word of a text. The live router stops at the first. */
 function gateHits(text: string): Hit[] {
-  const plain = stripNonAgentHarness(text);
   return GATES.flatMap(({ gate, rx }) => {
-    const t = gate === "harness" ? plain : text;
+    const t = gateTarget(gate, text);
     return [...t.matchAll(rx)].map((m) => {
       const end = m.index + m[0].length;
       return { gate, word: m[0], before: t.slice(Math.max(0, m.index - 20), m.index), after: t.slice(end, end + 20) };

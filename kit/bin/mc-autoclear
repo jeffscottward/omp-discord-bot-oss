@@ -522,10 +522,12 @@ def _gate_kind(it, note):
         if here not in sys.path:
             sys.path.insert(0, here)
         import mc_gates
-        by_risk = {**{v: k for k, v in mc_gates.GATE_RISK.items()}, "orders": "live-orders"}
+        by_risk = {**{v: k for k, v in mc_gates.GATE_RISK.items() if k != "database"}, "orders": "live-orders"}  # "destructive" = deletion
         if risk in by_risk:
             return by_risk[risk]
         g = mc_gates.gate_in_text(note)
+        if not g and mc_gates.database_change(it.get("t")):  # "Run migration 0038 on production", with a note that says only "needs owner approval"
+            return "database"
         return g[0] if g and g[0] != "unknown" else ("" if risk in OWNER_GATE_RISKS else None)
     except Exception:
         return "" if risk in OWNER_GATE_RISKS else None
@@ -577,7 +579,8 @@ def _refused(it):
     return mc_gates.refused_on_a_menu(it, mc_steps.bot_state_dir(), old=True)
 
 
-APPROVAL_KINDS = tuple(k for k, risk in mc_gates.GATE_RISK.items() if risk in mc_gates.APPROVED_RISKS)
+# Never "database" (card gate-label-db-migration): a production database change is always his menu.
+APPROVAL_KINDS = tuple(k for k, risk in mc_gates.GATE_RISK.items() if risk in mc_gates.APPROVED_RISKS and k != "database")
 
 
 def r20(it, acts, now=None, started_s=0.0):
@@ -652,8 +655,10 @@ def r20(it, acts, now=None, started_s=0.0):
     kind = _gate_kind(it, note) or "owner-fact"
     block = mc_gates.card_approval_block(it, HERE)
     if block and block[0] != "unknown":
-        kind = block[0]  # the menu names the trading gate, not only the cost that comes with it
-    label = mc_gates.GATE_LABEL.get(kind, "")
+        kind = block[0]  # the menu names the trading, harness or database gate, not only the cost that comes with it
+    if block and block[0] == "unknown" and mc_gates.database_change(f"{title}\n{note}"):  # its task file cannot be read
+        kind = "database"
+    label = mc_gates.card_gate_label(kind, it, HERE)
     # Card gate-menu-auto-approve (owner 2026-12-23): only approve / keep parked / Other is no question. The bot approves
     # the card (🤖 line with Reverse) and apply_decisions releases it. When the bot does not (auto-decider off), its menu
     # is posted as before.

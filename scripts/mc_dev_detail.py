@@ -97,7 +97,7 @@ def _gate(text: str) -> bool:
     if trading is None or words is None or mc_gates.harness_change(text):
         return True
     plain = mc_gates.plain_words(text)
-    return any(kind != "deletion" and rx.search(text) for kind, rx in [*words, *trading[0]]) \
+    return any(kind != "deletion" and rx.search(mc_gates.gate_target(kind, text)) for kind, rx in [*words, *trading[0]]) \
         or any(kind in ("live-orders", "risk") and rx.search(plain) for kind, rx in trading[0]) or bool(trading[1].search(plain))
 
 

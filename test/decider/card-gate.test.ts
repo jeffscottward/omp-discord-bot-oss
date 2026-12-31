@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answersText, extractAsk, type AskQuestion } from "../../src/ask/ask-parse.ts";
@@ -10,7 +10,7 @@ import { classifySet, GATE_LABEL } from "../../src/ask/decider.ts";
 // Card gate-menu-auto-approve (owner 2026-12-23): a card gate with no real choice is approved, every other gate asks.
 const ROOT = join(import.meta.dir, "../..");
 /** The question exactly as mc-autoclear R20 posts it (kit/bin/mc-autoclear r20 + scripts/mc_decisions.py ask_text). */
-function r20(note: string, risk = "paid-cost"): AskQuestion[] {
+function r20(note: string, risk = "paid-cost", t = "Move the job host", more: Record<string, unknown> = {}): AskQuestion[] {
   const py = `
 import importlib.machinery, importlib.util, json, sys
 sys.path[:0] = ["kit/bin", "scripts"]
@@ -21,7 +21,7 @@ it = json.loads(sys.argv[1])
 _, note, bullets, head, menu = m.r20(it, [])[0][1]
 menu = json.loads(menu)
 print(mc_decisions.ask_text(it["id"], json.loads(bullets), it["t"], head=head, options=menu["options"], gate=menu["gate"], card_gate=bool(menu.get("approve"))))`;
-  const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify({ id: "job-host.v2", t: "Move the job host", s: "backlog", risk, n: note })], { cwd: ROOT });
+  const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify({ id: "job-host.v2", t, s: "backlog", risk, n: note, ...more })], { cwd: ROOT });
   const { questions, error } = extractAsk(r.stdout.toString());
   if (!questions) throw new Error(error ?? r.stderr.toString());
   return questions;
@@ -59,6 +59,70 @@ describe("card gate with no real choice", () => {
     expect(cardGateOf([q], undefined, () => null)).toEqual({});
   });
 
+  // Card gate-label-db-migration (2026-12-30): the menu of gr-parity-builder-release asked for a "harness and agent-behavior"
+  // gate. The title is the real one. The first note is the real one of its sister card gr-parity-messages-merge, which the
+  // bot approved by itself; the others name the agents of that product, and gave the harness label before.
+  const MIGRATION = "Example Org: run migration 0038 on production, then merge PR #350 (own AI agents, contact buttons) and check it live";
+  const SISTER = "Example Org: run migration 0037_message_features in production (needs the owner's database login), take in main, fresh review of the head of PR #346, then merge";
+  const LOGIN_NOTE = "Not fixed on the spot (owner-gate): a production migration needs the owner's approval for the live database login";
+  const AGENT_NOTES = [
+    "Not fixed on the spot (owner-gate): production migration 0038_contact_choices_agents needs the owner's approval. It adds the agent instructions of the own AI agents.",
+    "Needs owner approval. Migration 0038 creates the table for agent prompts, then merge PR #350. Password in 1Password.",
+    "🚨⚠️ Harness change (it changes `apps/web/src/app/dashboard/agents/custom/page.tsx`): needs owner approval.",
+  ];
+  const DB_OPTION = "Approve: go ahead (owner gate: changing the production database)";
+
+  test("a production database migration stays an owner menu with its own label", () => {
+    for (const [t, note] of [[MIGRATION, LOGIN_NOTE], [SISTER, LOGIN_NOTE], ...AGENT_NOTES.map((n) => [MIGRATION, n]), [MIGRATION, "Needs owner approval."], ["Finish the lead page", LOGIN_NOTE], ["Example Org: run migration 0038 on the live Example Org database", "Needs owner approval for the database password."], ["Finish the lead page", "Needs owner approval: the`production migration`."]] as [string, string][])
+      for (const risk of ["", "secrets"]) {
+        const qs = r20(note, risk, t);
+        expect([t, note, qs[0]!.gate, qs[0]!.options[0], qs[0]!.cardGate]).toEqual([t, note, "database", DB_OPTION, undefined]);
+        expect(classifySet(qs)).toMatchObject({ owner: true, gate: "database" });
+        // Also with the approval flag forced on, and without the gate mark.
+        expect(cardGateId([{ ...qs[0]!, cardGate: true }])).toBeNull();
+        expect(classifySet([{ ...qs[0]!, gate: undefined, recommended: 0 }]).owner).toBe(true);
+      }
+    for (const cardText of [MIGRATION, LOGIN_NOTE]) expect(classifySet(r20(PAY), { cardGate: "job-host.v2", cardText })).toMatchObject({ owner: true, gate: "database" });
+  });
+
+  test("a migration card whose note changes AGENTS.md or an agent tool names both", () => {
+    for (const note of ["Needs owner approval. Edit AGENTS.md too.", "Needs owner approval. 🚨⚠️ Harness change (it changes `kit/bin/mc_prguard.py`): ask first."])
+      expect(r20(note, "code", MIGRATION)[0]).toMatchObject({ gate: "database", options: expect.arrayContaining(["Approve: go ahead (owner gate: changing the production database + harness and agent-behavior changes)"]) });
+    const task = join(mkdtempSync(join(tmpdir(), "gateboth-")), "t.md");
+    writeFileSync(task, "# Lead files\n\n## Goal\nEdit AGENTS.md: add a rule for jobs.\n");
+    for (const more of [{ task }, { gateSeen: ["database", "harness", "harness-change"] }])
+      expect(r20(LOGIN_NOTE, "secrets", MIGRATION, more)[0]!.options[0]).toBe("Approve: go ahead (owner gate: changing the production database + harness and agent-behavior changes)");
+    expect(r20(`Change the harness rules. ${LOGIN_NOTE}`, "code", "Finish PR #382")[0]).toMatchObject({ gate: "harness", options: expect.arrayContaining(["Approve: go ahead (owner gate: harness and agent-behavior changes + changing the production database)"]) });
+    // The title names both, or the agent prompts are those of our own jobs.
+    for (const t of ["Edit AGENTS.md, then run migration 0038 on production", "Update the agent prompts of our rig jobs, then run migration 0038 on production"])
+      expect(r20("Needs owner approval.", "code", t)[0]).toMatchObject({ gate: "harness", options: expect.arrayContaining(["Approve: go ahead (owner gate: harness and agent-behavior changes + changing the production database)"]) });
+    expect(r20(LOGIN_NOTE, "code", "Update the agent prompts of our rig jobs")[0]!.gate).toBe("harness");
+    for (const note of ["Needs owner approval. Then update the agent instructions in ~/.omp/agent", "Needs owner approval. Change the omp agent instructions.", "Needs owner approval. Update the agent instructions\nof our rig jobs."])
+      expect(r20(note, "code", MIGRATION)[0]).toMatchObject({ gate: "database", options: expect.arrayContaining(["Approve: go ahead (owner gate: changing the production database + harness and agent-behavior changes)"]) });
+    // The task file cannot be read: the title or the note still names the gate.
+    for (const t of [MIGRATION, "Finish PR #382"]) expect(r20(LOGIN_NOTE, "secrets", t, { task: "/nonexistent/t.md" })[0]).toMatchObject({ gate: "database", options: expect.arrayContaining([DB_OPTION]) });
+    // Words about the agents of the product, in the title or on a card with another title.
+    for (const [t, note] of [["Run migration 0038 on production, then merge PR #350 (new agent prompts)", LOGIN_NOTE], ["Finish PR #350", AGENT_NOTES[0]!]] as const)
+      expect(r20(note, "code", t)[0]).toMatchObject({ gate: "database", options: expect.arrayContaining([DB_OPTION]) });
+  });
+
+  test("a real harness card keeps the harness label, also when its note names a production migration", () => {
+    for (const [t, note] of [
+      ["Change the auto-decider rules", "Needs owner approval."],
+      ["Change the harness rules for migrations", LOGIN_NOTE],
+      ["Finish PR #382", "Needs owner approval. 🚨⚠️ Harness change (it changes `kit/bin/mc_prguard.py`): ask first."],
+    ] as const) {
+      const [q] = r20(note, "secrets", t);
+      expect([t, q!.gate, q!.options[0]]).toEqual([t, "harness", "Approve: go ahead (owner gate: harness and agent-behavior changes)"]);
+    }
+  });
+
+  test("the task file of a card can name the production migration; an earlier note keeps it", () => {
+    const task = join(mkdtempSync(join(tmpdir(), "gatedb-")), "t.md");
+    writeFileSync(task, "# Lead files\nFlow: full\n\n## Goal\nMerge the PR and run migration 0024\non production.\n");
+    for (const more of [{ task }, { gateSeen: ["database"] }]) expect(r20(PAY, "paid-cost", "Lead files", more)[0]).toMatchObject({ gate: "database", options: expect.arrayContaining([DB_OPTION]) });
+  });
+
   test("scripts/mc_gates.py reads the same trading words", () => {
     const words = ["Kill-Switch off", "killSwitch", "IBKillSwitch off", "APIKey", "risk_settings", "max_daily_loss", "ﬁx the ORDERS", "in order to publish", "Sort order", "Keep AWS", "engine deploy", "Set DRY_RUN to false", "VaR limit", "Resume Vertex", "go-live", "Move the host"];
     const py = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
@@ -71,6 +135,8 @@ print(json.dumps([[g.plain_words(w), bool(g._trading_words()[1].search(g.plain_w
     const r = Bun.spawnSync(["python3", "-c", `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g; print(json.dumps(g.GATE_LABEL))`], { cwd: ROOT });
     expect(JSON.parse(r.stdout.toString())).toMatchObject(APPROVABLE_GATES);
     expect(GATE_LABEL).toMatchObject(APPROVABLE_GATES);
+    expect(GATE_LABEL).toMatchObject(JSON.parse(r.stdout.toString()));
+    expect(Object.keys(APPROVABLE_GATES)).not.toContain("database");
   });
 
   test("a real choice stays an owner menu", () => {

@@ -207,7 +207,7 @@ describe("agent behavior is about rules and prompts", () => {
   });
 });
 
-test("money, orders, arming, risk, deletion and cost stay with the owner, also beside a released word", () => {
+test("money, orders, arming, risk, deletion, a production migration and cost stay with the owner, also beside a released word", () => {
   for (const text of [
     "Arm the Vertex exec engine for tomorrow's open?",
     "Place the SPY debit spread order now?",
@@ -215,6 +215,7 @@ test("money, orders, arming, risk, deletion and cost stay with the owner, also b
     "Wire funds to the savings account?",
     "Delete the old darkfactory repo?",
     "Drop the users table?",
+    "Run migration 0038 on production?",
     "Switch to the paid OpenRouter tier ($20/month)?",
     "XYZ 55/60C Nov 6 (copy trading -93.5%, worth $0.11): what do we do?",
   ]) {
