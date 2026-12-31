@@ -21,6 +21,7 @@ _loader = importlib.machinery.SourceFileLoader("mc_autogrind", str(ROOT / "scrip
 _spec = importlib.util.spec_from_loader("mc_autogrind", _loader)
 AG = importlib.util.module_from_spec(_spec)
 _loader.exec_module(AG)
+import mc_gates  # noqa: E402
 import mc_release_store  # noqa: E402
 
 FIX = json.loads((ROOT / "test" / "fixtures" / "autogrind-named-holds.json").read_text(encoding="utf-8"))
@@ -38,6 +39,11 @@ class Base(unittest.TestCase):
             p = unittest.mock.patch.object(mc_release_store, name, fn)
             p.start()
             self.addCleanup(p.stop)
+        # Some of the real cards are Example Org cards, which no trading rule holds (card gr-no-trading-gates, own test file). This
+        # file tests the words of the rules, so it reads them as cards of any other stack.
+        p = unittest.mock.patch.object(mc_gates, "is_example_org", lambda *a, **k: False)
+        p.start()
+        self.addCleanup(p.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.file = os.path.join(d.name, "task.md")

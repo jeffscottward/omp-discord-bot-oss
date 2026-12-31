@@ -479,11 +479,11 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
         },
       ],
     };
-    const postUrl = "https://discord.com/channels/1450000000033554432/1450000001757413376/1450000001761607680";
+    const postUrl = "https://discord.com/channels/1450000000033554432/1450000001761607680/1450000001765801984";
     const payload = formatFinishedJobNtfy(card, {
       postUrl,
       guildId: "1450000000033554432",
-      finishedJobsChannelId: "1450000001757413376",
+      finishedJobsChannelId: "1450000001761607680",
       jobChannelId: "1450000000633339904",
       stackEmoji: "💬",
       stackName: "discord",
@@ -973,12 +973,12 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     const ntfyCalls: FinishedJobNtfyPayload[] = [];
     const sent: string[] = [];
     const channel = {
-      id: "1450000001757413376",
+      id: "1450000001761607680",
       send: async (p: { content: string }) => {
         sent.push(p.content);
         return {
-          id: "1450000001765801984",
-          url: "https://discord.com/channels/1450000000033554432/1450000001757413376/1450000001765801984",
+          id: "1450000001769996288",
+          url: "https://discord.com/channels/1450000000033554432/1450000001761607680/1450000001769996288",
         };
       },
     };
@@ -1031,7 +1031,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       workspace: "Chief",
       tab: "discord",
       summary: "Live job\n\n- Stack: 💬 discord\n- Result: Shipped clean ntfy alerts for finished jobs.",
-      action: "https://discord.com/channels/1450000000033554432/1450000001757413376/1450000001765801984",
+      action: "https://discord.com/channels/1450000000033554432/1450000001761607680/1450000001769996288",
     });
 
     // Repeated poll + simulated bot restart must NOT re-notify
@@ -1083,7 +1083,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     const res = await reporter.sync({
       cards: () => cards,
       getChannel: async () => ({
-        id: "1450000001757413376",
+        id: "1450000001761607680",
         send: async (p) => {
           sent.push(p.content);
           return { id: `1450000000029360128${sent.length}` };
@@ -1147,7 +1147,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     const r1 = await reporter.sync({
       cards: () => cards,
       getChannel: async () => ({
-        id: "1450000001757413376",
+        id: "1450000001761607680",
         send: async () => {
           throw new Error("Discord 503");
         },
@@ -1165,8 +1165,8 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     const r2 = await reporter.sync({
       cards: () => cards,
       getChannel: async () => ({
-        id: "1450000001757413376",
-        send: async () => ({ id: "1450000001769996288" }),
+        id: "1450000001761607680",
+        send: async () => ({ id: "1450000001774190592" }),
       }),
       byJob: () => undefined,
       guildId: "1450000000033554432",
@@ -1176,7 +1176,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     });
     expect(r2).toEqual({ posted: 1, seeded: 0 });
     expect(ntfyCalls).toHaveLength(1);
-    expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000033554432/1450000001757413376/1450000001769996288");
+    expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000033554432/1450000001761607680/1450000001774190592");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1428,12 +1428,12 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       const syncOpts = {
         cards: () => dupCards,
         getChannel: async () => ({
-          id: "1450000001757413376",
+          id: "1450000001761607680",
           send: async () => {
             sends++;
             sendEntered.resolve();
             await releaseSend.promise;
-            return { url: "https://discord.com/channels/111/222/333", id: "1450000001774190592" };
+            return { url: "https://discord.com/channels/111/222/333", id: "1450000001778384896" };
           },
         }),
         byJob: () => undefined,
@@ -1455,7 +1455,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       expect(sends).toBe(1);
       expect(ntfyCalls).toHaveLength(1);
       // Truncated sentMsg.url was rejected in favor of valid guildId + channelId + sentMsg.id
-      expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000033554432/1450000001757413376/1450000001774190592");
+      expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000033554432/1450000001761607680/1450000001778384896");
       expect(syncLogs.some((m) => m.includes("onPosted failed"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });

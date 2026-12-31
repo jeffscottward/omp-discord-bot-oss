@@ -238,15 +238,20 @@ describe("finding blocks", () => {
   });
   test("scan time stays linear (review finding 2)", () => {
     const inputs = [`${"~".repeat(40_000)}\``, "```a\n".repeat(12_000), `${"```a\n".repeat(12_000)}${FLOW}`, "````mermaid\n```mermaid\n".repeat(4_000), "``` ".repeat(12_000), "```mermaid\n".repeat(6_000), fence(`gantt${"\n".repeat(40_000)}x`), fence("%%{".repeat(20_000)), `${"- ```mermaid\nx\n\n".repeat(6_000)}\`\`\`js`, fence(`graph TD\nclass${" ".repeat(40_000)}!`), fence(`x${" ".repeat(40_000)}title`)];
-    // Best of 3: a busy CI runner can slow one round (pipeline 3980: 2.1 s); a scan that is not linear is slow in all.
+    // CPU time, not clock time: a busy CI runner stretched the clock in all 3 rounds (pipelines 3980 and 4030). Best of 3 stays for
+    // garbage collection; a scan that is not linear uses the CPU in every round.
+    const cpuMs = (): number => {
+      const u = process.cpuUsage();
+      return (u.user + u.system) / 1000;
+    };
     let best = Infinity;
     for (let round = 0; round < 3 && best >= 1_500; round++) {
-      const t0 = performance.now();
+      const t0 = cpuMs();
       for (const s of inputs) {
         findCharts(s);
         hideDiagrams(s);
       }
-      best = Math.min(best, performance.now() - t0);
+      best = Math.min(best, cpuMs() - t0);
     }
     expect(best).toBeLessThan(1_500);
   });

@@ -7858,7 +7858,7 @@
       "kit/bin"
     ],
     "moduleCount": 97,
-    "totalLines": 83358,
+    "totalLines": 83453,
     "edgeCount": 275,
     "topLevelEdgeCount": 204,
     "lazyEdgeCount": 71,
@@ -7927,11 +7927,11 @@
       },
       {
         "path": "scripts/mc_gates.py",
-        "lines": 2017
+        "lines": 2085
       },
       {
         "path": "scripts/mc-unblock",
-        "lines": 1943
+        "lines": 1942
       },
       {
         "path": "scripts/mc_autogrind_text.py",
@@ -7950,16 +7950,16 @@
         "lines": 1625
       },
       {
+        "path": "scripts/mc_autogrind_rules.py",
+        "lines": 1600
+      },
+      {
         "path": "scripts/mc_spawn_queue.py",
         "lines": 1585
       },
       {
-        "path": "scripts/mc_autogrind_rules.py",
-        "lines": 1581
-      },
-      {
         "path": "scripts/mc_autogrind_repo.py",
-        "lines": 1571
+        "lines": 1574
       },
       {
         "path": "scripts/mc_outcomes.py",

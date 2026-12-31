@@ -1373,6 +1373,9 @@ def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_bloc
             *items,
             "",
         ]
+    if getattr(deps, "mc_gates", mc_gates).is_example_org(c, text, stack):  # card gr-no-trading-gates
+        head += ["Example Org work: turning on real calls, texts or emails to the public is the owner's tap. Build and test it with "
+                 "the switch off, then post one ask and wait for his answer.", ""]
     head += [limits_block() + "\nAnything that needs an owner decision, a secret that is not on "
              "the rig or a sign-in: one ```ask block in this job's channel, then "
              f"`mc receipt {c['id']} blocked \"<why>\" --q <url>`.",

@@ -441,9 +441,8 @@ def own_gates(c, inp, wf):
                 "destructive": "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)",
                 "paid-cost": "owner gate: new paid costs",
             }
-            _hard_risks = sorted(mc_start_policy.declared_risks(c, _task_head(c)) & (
-                mc_start_policy.NEVER_APPROVE_RISKS | {"secrets", "destructive", "paid-cost"}
-            ))
+            _hard_risks = sorted(mc_start_policy.never_approve_risks(c, _task_head(c, 5000))
+                                 | (mc_start_policy.declared_risks(c, _task_head(c)) & {"secrets", "destructive", "paid-cost"}))
             if _hard_risks and "risk-declared" not in {x["rule"] for x in out}:
                 _r0 = _hard_risks[0]
                 add("risk-declared", _hard_risk_reasons.get(_r0, f"declared risk: {_r0}"))
@@ -572,7 +571,7 @@ def build_traces(inp):
                     "waitsFor": waiting, "blocks": blocked, "chain": chain[1:12],
                     "start": bool(((inp["gates"].get("cards") or {}).get(cid) or {}).get("start")),
                     "startRefused": start_refusal(c, gates, inp["now"] / 1000),
-                    "approve": mc_start_policy.approvable(gates, c, _task_head(c)),  # card trace-start-owner-gate
+                    "approve": mc_start_policy.approvable(gates, c, _task_head(c, 5000)),  # card trace-start-owner-gate
                     "armed": mc_start_policy.is_armed(c),
                     "armedInfo": mc_start_policy.armed_info(c),
                     "armable": mc_start_policy.armable(gates, c, _task_head(c), inp["now"] / 1000),

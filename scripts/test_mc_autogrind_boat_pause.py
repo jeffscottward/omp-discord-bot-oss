@@ -21,7 +21,7 @@ def worker_note():
 
 
 def skip(n="", known=("gr-voice-go-live",), task=base.CLEAN_TASK, **kw):
-    kw.setdefault("stack", "example-org")
+    kw.setdefault("stack", "infra")  # no trading gate holds a Example Org card (card gr-no-trading-gates)
     c = {"id": "c1", "t": kw.pop("t", "Fix the call list label"), "s": kw.pop("s", "planned"), "n": n,
          "src": "https://discord.com/channels/1/2/3", **kw}
     ctx = {"byId": {"c1": c, **{k: {"id": k, "s": "partial"} for k in known}}, "holds": set(), "cfg": dict(AG.DEFAULTS),

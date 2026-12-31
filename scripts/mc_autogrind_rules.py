@@ -103,9 +103,10 @@ PEEL_MAX = 12
 # "the site needs a sign-in" says why the job uses the signed-in Chrome; it asks for no login.
 _SITE_SIGN_IN = re.compile(r"\b(?:needs?|requires?|behind)\s+(?:a|the)\s+(?:sign-?in|log-?in)\b", re.I)
 def _gate(ctx, rid):
-    """False when rule `rid` is waived (gates_of only); else records it as the rule that fires and returns True."""
+    """False when rule `rid` is waived (gates_of only) or a trading rule that is not for this card (mc_gates.trading_exempt,
+    set by skip_reason); else records it as the rule that fires and returns True."""
     w = ctx.get("waive")
-    if w and rid in w:
+    if (w and rid in w) or rid in ctx.get("tradingExempt", ()):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] = ""  # the waived rule's phrase is no evidence for the next hold (review r1 #4)
         return False
@@ -590,7 +591,7 @@ def date_gate(text, today, now=None, *, deps):
             continue
     return best_val
 
-def owner_gate_words(title, note, ctx, card_id=None, vertex=False, *, deps):
+def owner_gate_words(title, note, ctx, card_id=None, vertex=False, example_org=False, *, deps):
     """First six-gate word (mc_gates.gate_in_text, trading family excluded) in the card title, note and the affirmative
     task text (review r1: a gate named only in the task file must hold a parked card too; review r2: quoted text
     counts, so no quoted_cut). ("unknown", ...) = the word list is unreadable.
@@ -600,6 +601,8 @@ def owner_gate_words(title, note, ctx, card_id=None, vertex=False, *, deps):
     clean_note = strip_self_holds(note, is_note=True, card_id=card_id)
     clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), card_id), is_note=False)
     combined = cut_links(title + "\n" + clean_note) + "\n" + risk_text(affirmative(cut_links(clean_task)))
+    if example_org:  # card gr-no-trading-gates
+        return getattr(deps, "mc_gates", mc_gates).example_org_gate(combined)
     if not vertex:
         return getattr(deps, "mc_gates", mc_gates).gate_in_text(combined)
     words = getattr(deps, "mc_gates", mc_gates).gate_words()
@@ -897,6 +900,16 @@ def skip_reason(c, ctx, *, deps):
     conf = ctx["cfg"]
     stack = ctx.get("stack") or c.get("stack") or ""
     declared = _call(deps, "declared_risk", declared_risk, c, ctx.get("taskText") or "")
+    ctx["tradingExempt"] = exempt = mc_gates.trading_exempt(c, ctx.get("taskText") or "", stack)
+    example_org = bool(exempt)
+    if declared in exempt:
+        # A trading risk says nothing about Example Org work: read the card without it. Another risk (field or task line) still
+        # counts, with its own release and window rules.
+        field = str(c.get("risk") or "").strip().lower()
+        rest = {**c, "risk": "" if field in exempt else field}
+        declared = _call(deps, "declared_risk", declared_risk, rest, ctx.get("taskText") or "")
+        if declared in exempt:
+            declared = _call(deps, "declared_risk", declared_risk, rest, "")
     # Card fm-stuck-states-forensic (a): a card with a declared code/research risk is a structured card. Its time waits
     # come from the `until`/`window` fields, and the noisy topic regexes (order/arm/deploy/secret/time words) do not run.
     structured = declared in getattr(deps, "mc_gates", mc_gates).SAFE
@@ -1053,15 +1066,17 @@ def skip_reason(c, ctx, *, deps):
         park_time_src = getattr(deps, "mc_releasable", mc_releasable).strip_reconciled_wait_prefix(clean_note) if reconciled_wait_over else (title + " " + clean_note)
         if not ro and not time_wait_cleared and _hit(ctx, TIME_GATE, park_time_src) and _gate(ctx, "park-time"):  # review r2: a park note's time wait holds every card
             return "time gate in the card (waits for elapsed time)"
-        g = _call(deps, "owner_gate_words", owner_gate_words, title, clean_note, ctx, card_id=cid or None, vertex=vertex_stack)
+        g = _call(deps, "owner_gate_words", owner_gate_words, title, clean_note, ctx, card_id=cid or None, vertex=vertex_stack, example_org=example_org)
         if g and g[0] == "security":  # card IDs stay in this text: another gate word can be in them
             g = _call(deps, "owner_gate_words", owner_gate_words, title, login_error_cut(clean_note),
-                {**ctx, "taskText": on_task_note_copy(login_error_cut, ctx.get("taskText"))}, card_id=cid or None, vertex=vertex_stack)
+                {**ctx, "taskText": on_task_note_copy(login_error_cut, ctx.get("taskText"))}, card_id=cid or None, vertex=vertex_stack, example_org=example_org)
         if g and g[0] == "unknown" and _gate(ctx, "park-unreadable"):
             return "park note held: the gate word list (src/ask/decider.ts) is unreadable (fail closed)"
         if g and _gate(ctx, "park-gate"):
             if isinstance(ctx.get("explain"), dict):
                 ctx["explain"]["hit"] = f"park note + gate word «{g[1][:60]}»"
+            if g[0] == "public-contact":  # no risk value holds this one, so the reason names none
+                return f"owner gate in a park note: {mc_gates.PUBLIC_CONTACT_LABEL}"
             return (f"owner gate in a park note: {getattr(deps, "mc_gates", mc_gates).GATE_LABEL.get(g[0], g[0])} "
                     f"(record it: mc field {cid} risk {getattr(deps, "mc_gates", mc_gates).GATE_RISK.get(g[0], '<gate risk>')})")
     if not ro:
@@ -1121,6 +1136,10 @@ def skip_reason(c, ctx, *, deps):
         if any(b and b[0] in ("harness", "database") and not b[1].startswith(g_.HARNESS_MENTION) for b in blocks) and _gate(ctx, "owner-input"):
             return "the approval without a menu has ended (waits for the owner)"
         block = next((b for b in blocks if b and b[0] not in ("harness", "database")), None)
+        # Example Org: still his menu (mc-autoclear R20), but no trading hold. Real money and an unknown gate stay a hard hold.
+        hard = any(b and b[0] == "unknown" for b in blocks) or re.search(r"(?i)\b(?:real|live)[-\s]money\b", "\n".join((title, note, ctx.get("taskText") or "")))
+        if block and example_org and _gate(ctx, "risk-declared" if hard else "owner-input"):
+            return "the approval without a menu has ended (waits for the owner)"
         if block and _gate(ctx, "arming"):
             if isinstance(ctx.get("explain"), dict):
                 ctx["explain"]["hit"] = f"approved without a menu, but the card names «{block[1][:60]}»"

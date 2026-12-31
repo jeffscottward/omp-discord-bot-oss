@@ -758,6 +758,72 @@ GATE_LABEL = {"live-orders": "arming and live orders", "risk": "risk settings an
               "harness": "harness and agent-behavior changes", "database": "changing the production database"}
 _GATE_WORDS = None
 
+# Card gr-no-trading-gates (owner 2026-12-31, https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001757413376):
+# the trading gates (orders, arming, risk settings, engine deploy) are not for Example Org work. Its phone "calls" and a site that
+# "goes live" are no trades. Money, paid cost, secrets, deletion, database, harness, errand, date and blocker gates stay.
+TRADING_RISKS = frozenset({"orders", "arming", "engine-deploy", "risk-settings"})
+_EXAMPLE_ORG_ID = re.compile(r"(?i)^(?:gr|example-org)-")
+# The org names are those of mc_pr_owners; a test compares them (the dashboard builder can hold a copy of this file alone).
+_EXAMPLE_ORG_REPO = re.compile(r"(?i)(?:^|[/:])(?:example-org|glenn?rossai)(?:/|$)")
+_TRADING_REPO = re.compile(r"(?i)(?:^|[^a-z0-9])trading(?:[^a-z0-9]|$)|\bvertex")
+_TRADING_TAG = re.compile(r"#?(?:trading|vertex|orders|arming|ibkr)")
+_TASK_REPO_LINE = re.compile(r"(?im)^[ \t]*(?:[-*+][ \t]+)?\**repos?\**[ \t]*:\**(.+)$")
+
+
+def is_example_org(it, task_text="", stack=None):
+    """True when card `it` is Example Org work: its stack or area, its ID, or its repo (card fields, else the first word of the
+    first `Repo:` line of the task file). Never for a card with a trading or Vertex stack, area, tag, ID or repo (any `Repo:`
+    line). The title, the note and the task steps never decide. `stack` = the stack that mc-autogrind found for the card."""
+    it = it or {}
+    many = lambda v: [str(x).strip().lower() for x in (v if isinstance(v, (list, tuple)) else re.split(r"[\[\]\s,'\"]+", str(v or ""))) if str(x).strip()]
+    cid = str(it.get("id") or "").strip().lower()
+    names = [*many(it.get("stack")), *many(stack), *(a.split(":", 1)[0].strip() for a in many(it.get("area")))]
+    fields, lines = [*many(it.get("repo")), *many(it.get("cwd"))], _TASK_REPO_LINE.findall(task_text or "")
+    if any(re.match(r"trading|vertex", x) for x in names) or any(_TRADING_TAG.match(x) for x in many(it.get("tags"))) \
+            or cid.startswith("trading-") or re.search(r"(?:^|-)vertex(?:-|$)", cid) or _TRADING_REPO.search("\n".join([*fields, *lines])):
+        return False
+    repos = fields or [x.strip("`*,;()") for x in " ".join(lines[:1]).split()[:1]]
+    return "example-org" in names or bool(_EXAMPLE_ORG_ID.match(cid)) or bool(repos and all(_EXAMPLE_ORG_REPO.search(x) for x in repos))
+
+
+_REMOTEVPS = re.compile(r"(?i)quant[-_\s]?vps|vertex-(?:history|web)\b")  # no \b in front: JSON writes a line break as "\\n"
+
+
+def trading_exempt(it, task_text="", stack=None):
+    """The trading gates that do not apply to card `it`: mc-autogrind rule IDs and `risk` values of TRADING_RISKS. Empty for a card
+    that is no Example Org work. RemoteVPS runs the live trading engines, so the engine deploy gate stays when the card names it."""
+    if not is_example_org(it, task_text, stack):
+        return frozenset()
+    named = _REMOTEVPS.search(json.dumps(it, ensure_ascii=False, default=str) + "\n" + (task_text or ""))  # any field: a list of fields missed some twice
+    return TRADING_RISKS - {"engine-deploy"} if named else TRADING_RISKS
+
+
+# Turning on real calls, texts or emails to the public stays the owner's tap (same owner message).
+PUBLIC_CONTACT_LABEL = "turning on real calls, texts or emails to the public"
+_PUBLIC_CONTACT = re.compile(r"(?i)\b(?:\w*call(?:s|ed|ers?|ing|[- ]?backs?)?|\w*dial\w*|phon(?:e|es|ed|ing)|voice\w*|mitch|retell|outbound|text(?:s|ed|ing)?"
+                             r"|sms|messag\w*|whatsapp|e-?mail\w*|letters?|mailers?|campaigns?|outreach)\b")
+_CONTACT_NEAR = 160  # characters on each side: "Go live. Mitch then phones every seller" is one step in two sentences
+
+
+def example_org_gate(text):
+    """gate_in_text for Example Org work: a live-orders or risk word is no gate, but "real money" is a money gate, and a go-live
+    word near calls, texts or emails is the owner's tap ("public-contact")."""
+    words, text = gate_words(), text or ""
+    if words is None:
+        return ("unknown", "gate word list unreadable (src/ask/decider.ts)")
+    for kind, rx in words:
+        if kind not in ("live-orders", "risk"):
+            m = rx.search(gate_target(kind, text))
+            if m:
+                return (kind, m.group(0))
+            continue
+        for m in rx.finditer(text) if kind == "live-orders" else ():
+            if "money" in m.group(0).lower():
+                return ("money", m.group(0))
+            if _PUBLIC_CONTACT.search(text[max(0, m.start() - _CONTACT_NEAR):m.end() + _CONTACT_NEAR]):
+                return ("public-contact", m.group(0))
+    return None
+
 
 def _decider_path():
     here = os.path.dirname(os.path.realpath(__file__))
@@ -1257,6 +1323,8 @@ def card_approval_block(it, mcdir):
 def card_gate_label(kind, it, mcdir):
     """GATE_LABEL of the menu of this card. A card that names both a harness change and a production database change shows both.
     Exception: the title is about the harness and only the note or task file names the migration; it is only a topic there."""
+    if kind in ("live-orders", "risk", "trading") and is_example_org(it, _card_task(it, mcdir) or ""):
+        return "a Example Org go-live step"  # card gr-no-trading-gates: it is his menu, but it is no trade
     label, seen = GATE_LABEL.get(kind, ""), it.get("gateSeen") or []
     title = str(it.get("t") or "")
     text = f"{title}\n{_own_note(str(it.get('n') or ''))}\n{_own_task_text(_card_task(it, mcdir) or '', it.get('id'))}"

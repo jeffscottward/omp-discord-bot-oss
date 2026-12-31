@@ -56,6 +56,12 @@ def declared_risks(c, task_text=""):
     return {v for v in vals if v}
 
 
+def never_approve_risks(c, task_text=""):
+    """The declared risks of card c that no Start press or pre-approval covers. A trading risk word is none on Example Org
+    work (mc_gates.trading_exempt, card gr-no-trading-gates); money stays one."""
+    return declared_risks(c, task_text) & NEVER_APPROVE_RISKS - mc_gates.trading_exempt(c or {}, task_text)
+
+
 def is_armed(c):
     """Card fm-armed-jobs-preapproval: true when the card has a valid armed pre-approval record."""
     val = (c or {}).get("armed")
@@ -118,7 +124,7 @@ def armable(gates, c=None, task_text="", now=None):
     """
     if is_armed(c):
         return None
-    if declared_risks(c, task_text) & NEVER_APPROVE_RISKS:
+    if never_approve_risks(c, task_text):
         return None
     th = time_gate_holds(c, gates, now)
     if not th:
@@ -140,7 +146,7 @@ def approvable(gates, c=None, task_text=""):
     """Sorted approval keys (secrets, destructive, paid-cost) when EVERY hard hold of `gates` is one the owner may
     approve himself; [] when there is no hard hold; None when any hard hold is not approvable, or the card's field or
     task file declares a risk that is never approvable (orders, arming, engine deploy, risk settings, money)."""
-    if declared_risks(c, task_text) & NEVER_APPROVE_RISKS:
+    if never_approve_risks(c, task_text):
         return None
     keys = set()
     for g in hard_gates(gates):

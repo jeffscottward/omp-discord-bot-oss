@@ -37,7 +37,8 @@ CLOSE = ("Task: tasks/gr-agents-double-close-task.md. The web app and the plan a
 
 
 def rules(note="", task=TASK, receipt=None, full=False, **card):
-    c = {"id": "gr-card", "s": "planned", "t": "Example Org: side menu for every role", "stack": "example-org", "n": note, **card}
+    # Not a Example Org card: no trading gate holds one (card gr-no-trading-gates).
+    c = {"id": "site-card", "s": "planned", "t": "Example Org: side menu for every role", "stack": "infra", "n": note, **card}
     now = datetime.datetime(2026, 12, 27, 12, 0, tzinfo=zoneinfo.ZoneInfo("America/New_York"))
     ctx = {"byId": {}, "holds": set(), "cfg": {}, "stack": c["stack"], "taskText": task, "now": int(now.timestamp() * 1000),
            "today": now.date(), "nowDt": now, "riskOnly": not full, "receipts": {c["id"]: receipt} if receipt else {}}
@@ -92,7 +93,7 @@ class RealGates(unittest.TestCase):
                                                     "the job channel. " + w})):
                 with self.subTest(where=where, w=w):
                     self.assertIn(rule, rules(**kw))
-                    self.assertIn(rule, rules(**{**kw, "receipt": {"card": "gr-card", "summary": BOAT}}))
+                    self.assertIn(rule, rules(**{**kw, "receipt": {"card": "site-card", "summary": BOAT}}))
 
     def test_owner_or_task_words(self):
         self.each(self.SECRET, "secrets")
@@ -194,7 +195,7 @@ class RealGates(unittest.TestCase):
         self.assertIn("secrets", rules(FAILED + BOAT, tags=["credentials"]))
 
     def test_trading_rules_read_status_text_as_before(self):
-        for stack in ("example-org", "vertex", "trading"):
+        for stack in ("infra", "vertex", "trading"):
             for w in ("arm the trading engine", "place the live orders", "Next: change the risk settings"):
                 for risk in ({}, {"risk": "code"}):
                     with self.subTest(stack=stack, w=w, **risk):
@@ -212,7 +213,7 @@ E2E = ("Test one John Barbera style deal end to end, locally: seller and buyer (
 CHECK = ('6. Live check: the installed `~/.local/bin/mc gate-answer <any card without a menu link> 1` prints "the answer '
          'counts" and changes nothing; `mc-autoclear --dry-run` ends with exit code 0; the bot log has no "not compared" line.')
 
-def task_rules(line="", title=TITLE, note="", stack="example-org", **card):
+def task_rules(line="", title=TITLE, note="", stack="infra", **card):
     return rules(note, TASK + line + "\n", t=title, stack=stack, **card)
 
 

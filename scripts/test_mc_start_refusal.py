@@ -261,5 +261,11 @@ class OwnerSafeAndParity(unittest.TestCase):
         gs = UB.own_gates(c, inp, {})
         self.assertIn("isolate-off", {g["rule"] for g in gs})
 
+    def test_trading_risk_of_a_example_org_card(self):  # card gr-no-trading-gates: the page and the endpoint agree
+        for risk, stack, held in (("arming", "example-org", False), ("arming", "vertex", True), ("money", "example-org", True), ("destructive", "example-org", True)):
+            with self.subTest(risk=risk, stack=stack):
+                c = {"id": "card-x", "t": "Fix the form", "s": "waiting", "stack": stack, "risk": risk}
+                self.assertEqual("risk-declared" in {g["rule"] for g in page_gates(c, SAT)}, held)
+
 if __name__ == "__main__":
     unittest.main()

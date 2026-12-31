@@ -10,6 +10,7 @@ task with the vertex stack repo as `Repo:` and no `Host: rig`, so mc-spawn sent 
 - a normal repo card (also one citing a report under ~/Documents) keeps its route to Boat, its Repo: line and steps.
 Section 7 (card autogrind-job-inherits-repo): a card that names no repo starts in the repo of the job that found it.
 """
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -46,7 +47,8 @@ def card(cid, t, n="", **kw):
 
 def skip(c, task_text=""):
     ctx = {"byId": {c["id"]: c}, "holds": set(), "cfg": dict(AG.DEFAULTS), "now": 0, "recent": {}, "freeze": None,
-           "queued": set(), "budget": 6, "stack": c.get("stack"), "taskText": task_text, "explain": {}}
+           "queued": set(), "budget": 6, "stack": c.get("stack"), "taskText": task_text, "explain": {},
+           "nowDt": datetime.datetime(2026, 11, 23, 17, 0)}  # Mon 17:00 ET: the service-deploy window is open
     return AG.skip_reason(c, ctx)
 
 
