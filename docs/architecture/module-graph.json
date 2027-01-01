@@ -7902,7 +7902,7 @@
       "kit/bin"
     ],
     "moduleCount": 99,
-    "totalLines": 83920,
+    "totalLines": 83967,
     "edgeCount": 282,
     "topLevelEdgeCount": 207,
     "lazyEdgeCount": 75,
@@ -7935,7 +7935,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 6035
+        "lines": 6082
       },
       {
         "path": "scripts/mc_isolate.py",

@@ -549,6 +549,47 @@ _RIG_ONLY_BLOCKED_RE = re.compile(
     r"|\b(?:push(?:es)?|writes?)\s+(?:are\s+)?(?:restricted|limited)\s+to\s+`?(?:refs/heads/)?(?:fm|mc)-boat/",
     re.I,
 )
+# Card retry-cause-vertex-option-twin-liquidity-result: the forms in which real receipts of Boat jobs say that the work
+# needs the rig. They count only for a job that ran on Boat, and not in a negated clause ("no longer needs the rig").
+# _RIG_ACCESS is too wide here (ssh, systemd, the Mac). Boat reaches the rig GitLab through the tunnel.
+_RIG_NAME = r"(?:omarchy-)?rig(?!(?:['’]s)?\s+(?:ci\s+)?(?:gitlab|runners?|tunnel)\b|[\w-])"
+_THE_RIG = rf"(?:the\s+)?{_RIG_NAME}"
+# "Tests ran on the rig, not in a Boat" tells of a finished run.
+_NOT_A_REPORT = "".join(f"(?<!{w} )" for w in ("ran", "was run", "were run", "been run", "passed"))
+# "can be tested only on the rig" is a need, so the next words are no part of _NOT_A_REPORT. A store can "live on the rig" too.
+_WORK_ON_THE_RIG = rf"{_NOT_A_REPORT}(?<!tested )(?<!checked )(?<!verified )(?<!verified live )\bon\s+{_THE_RIG}"
+_THIS_BOAT = r"(?:this|the|a)\s+(?:(?:boat(?:\.dev)?|cloud|research|read-only)\s+){0,3}(?:sandbox|boat)\b"
+_RIG_NEEDED_FORMS: dict[str, str] = {
+    "only on the rig": rf"{_NOT_A_REPORT}\bonly\s+(?:on|from)\s+{_THE_RIG}|\bon\s+{_THE_RIG}\s+only\b",
+    "on the rig, this Boat cannot read it": (
+        rf"{_WORK_ON_THE_RIG}{_CLAUSE}{{0,40}}?\b(?:not\s+(?:in|on)\s+{_THIS_BOAT}"
+        rf"|{_THIS_BOAT}\s+(?:cannot|can\s+not|can['’]t|could\s+not|couldn['’]t)\s+(?:read|reach|see|access|open|use)\b)"
+    ),
+    "on the rig, not reachable from this sandbox": (
+        rf"(?<![\w-]){_RIG_NAME}{_CLAUSE}{{0,40}}?\bnot\s+reachable\s+from\s+{_THIS_BOAT}"
+    ),
+    "must run on the rig": rf"\b(?:must|has\s+to|have\s+to|needs?\s+to)\s+(?:be\s+(?:run|done|started)|be|run)\s+on\s+{_THE_RIG}",
+    "no route to the rig": (
+        rf"\bno\s+(?:[\w-]+\s+(?:or|and)\s+)?(?:ssh\s+)?(?:route|access|keys?|login)\s+to\s+{_THE_RIG}"
+        r"|\bno\s+(?:omarchy-)?rig\s+access\b"
+        rf"|\b(?:cannot|can\s+not|can['’]t|could\s+not|couldn['’]t)\s+(?:reach|access|connect\s+to)\s+{_THE_RIG}"
+    ),
+    "on the rig, not Boat": (
+        rf"(?:{_WORK_ON_THE_RIG}|\bin\s+a\s+rig\s+(?:pane|session)\b){_CLAUSE}{{0,40}}?"
+        r"\bnot\s+(?:(?:in|on|(?:re)?start|(?:re)?launch)\s+)?(?:(?:a|this|the)\s+)?boat\b"
+    ),
+    "needs the rig": rf"\bneeds?\s+(?:the\s+{_RIG_NAME}(?=\s*(?:$|[(.,;:])|\s+(?:to|for|because)\b)|rig\s+files\b)",
+}
+_RIG_NEEDED_RE = re.compile("|".join(_RIG_NEEDED_FORMS.values()), re.I)
+# "does not run because the key is only on the rig": the negation ends at the conjunction.
+_SAME_CLAUSE_WORD = r"(?:(?!(?:and|as|because|but|since|so|where|which|while)\b)[\w'’-]+\s+)"
+_RIG_NEED_NEGATED_RE = re.compile(
+    rf"\bno\s+longer\s+{_SAME_CLAUSE_WORD}{{0,6}}$|(?:\b(?:not|never|no|nothing|nobody|none)|n['’]t)\s+{_SAME_CLAUSE_WORD}{{0,3}}$", re.I)
+
+
+def _says_rig_needed(text: str) -> bool:
+    """True when `text` says, in one of _RIG_NEEDED_FORMS and without a negation before it, that the work needs the rig."""
+    return any(not _RIG_NEED_NEGATED_RE.search(text[max(0, m.start() - 60):m.start()]) for m in _RIG_NEEDED_RE.finditer(text))
 
 
 def task_header_lines(task_text: str) -> str:
@@ -581,7 +622,9 @@ def boat_fallback_local_reason(
     """Return a local-fallback reason if a prior Boat run hit a sandbox/local-network limitation, else None."""
     c = card if isinstance(card, dict) else {}
     cid = str(c.get("id") or "").strip()
+    host = ""
     if isinstance(receipt, dict) and receipt:
+        host = str(receipt.get("host") or "").strip().lower()
         rcard = str(receipt.get("card") or "").strip()
         if cid and rcard and rcard != cid:
             return None
@@ -599,7 +642,11 @@ def boat_fallback_local_reason(
         return None
     if _BOAT_FALLBACK_QUOTA_RE.search(text):
         return None
-    if (_BOAT_FALLBACK_MARKER_RE.search(text) and _BOAT_FALLBACK_LIMIT_RE.search(text)) or _RIG_ONLY_BLOCKED_RE.search(text):
+    marker = bool(_BOAT_FALLBACK_MARKER_RE.search(text))
+    if (marker and _BOAT_FALLBACK_LIMIT_RE.search(text)) or _RIG_ONLY_BLOCKED_RE.search(text):
+        return BOAT_FALLBACK_REASON
+    # mc writes `host` into each new receipt. Without it (an old receipt, or only the card note) the text must name Boat.
+    if (host == "boat" or (not host and marker)) and _says_rig_needed(text):
         return BOAT_FALLBACK_REASON
     return None
 

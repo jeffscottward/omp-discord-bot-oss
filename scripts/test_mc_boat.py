@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 os.environ.setdefault("MC_BOAT_AUTO_OFF", "1")  # unit tests cover the old auto-flag writer; live runs keep it off
 import stat
 import subprocess
@@ -6084,6 +6085,115 @@ class TestRigChiefSyncRouting(unittest.TestCase):
             card={"id": "c1"},
             receipt={"card": "c1", "result": "blocked", "summary": "Boat bx_123: unit test failed in legacy-sync parser"},
         ))
+
+    # Card retry-cause-vertex-option-twin-liquidity-result: four starts of one card went to Boat, which cannot reach its data.
+    TWIN_RECEIPTS = (
+        "Not finished: there is still no option liquidity result. That is from the code; the rig store itself was not reachable "
+        "from the sandbox.",
+        "NOT finished: no liquidity label exists yet. The stored option chains are on omarchy-rig and this Boat cannot read them.",
+        "No liquidity result yet: the chain store is on omarchy-rig, not in this Boat, and its present reads cannot satisfy gate v2.",
+        "No liquidity result yet. The real store on the rig was NOT inspected (not reachable from this sandbox); this comes from "
+        "the collector schedule and code.",
+    )
+    # One text per form of mc_boat._RIG_NEEDED_FORMS, cut from real receipts. Each text has only its own form.
+    RIG_NEEDED_TEXTS = {
+        "only on the rig": ("The chat test did not run: the gateway is only on omarchy-rig.",
+                            "The real model never read the rule, because its key is on omarchy-rig only.",
+                            "The stored chains live only on the rig.", "The change can be tested only on the rig."),
+        "on the rig, this Boat cannot read it": (TWIN_RECEIPTS[1], "The chain store is on omarchy-rig, not in this sandbox.",
+                                                 "The chains live on omarchy-rig and this Boat cannot read them."),
+        "on the rig, not reachable from this sandbox": (TWIN_RECEIPTS[0], TWIN_RECEIPTS[3]),
+        "must run on the rig": ("NEXT RUN MUST BE ON THE RIG (need: the agent service).", "This job has to run on the rig.",
+                                "The query must be run on omarchy-rig."),
+        "no route to the rig": ("The live checks cannot run here: no admin login, no route to the rig.",
+                                "Not installed: no route or SSH key to omarchy-rig.", "This run has no omarchy-rig access.",
+                                "The run has no login and no route to the rig.",
+                                "Cannot reach omarchy-rig, so the store was not read."),
+        "on the rig, not Boat": ("Needs: restart this card on omarchy-rig itself, not Boat.",
+                                 "Next: run the query in a rig pane, not in Boat.",
+                                 "Next, in a session ON THE RIG with live read access (do not start a Boat worker again)."),
+        "needs the rig": ("Not measured: the task needs the rig (collector state files, live app).",
+                          "The live check needs the rig to read the collector store.",
+                          "The live check needs rig files that this sandbox does not have."),
+    }
+
+    def _fallback(self, summary, **receipt):
+        return mc_boat.boat_fallback_local_reason(
+            card={"id": "c1"}, receipt={"card": "c1", "result": "blocked", "host": "boat", "summary": summary, **receipt})
+
+    def test_boat_receipt_that_needs_the_rig_leaves_boat(self):
+        for result in ("blocked", "failed"):
+            for summary in self.TWIN_RECEIPTS:
+                self.assertEqual(self._fallback(summary, result=result), mc_boat.BOAT_FALLBACK_REASON, summary)
+        self.assertEqual(set(self.RIG_NEEDED_TEXTS), set(mc_boat._RIG_NEEDED_FORMS))
+        for form, texts in self.RIG_NEEDED_TEXTS.items():
+            for text in texts:
+                self.assertEqual(self._fallback(text), mc_boat.BOAT_FALLBACK_REASON, text)
+                # Only this form finds the text, so the test fails when the form is lost.
+                hits = [f for f, rx in mc_boat._RIG_NEEDED_FORMS.items() if re.search(rx, text, re.I)]
+                self.assertEqual(hits, [form], text)
+        # A negation in another clause does not count.
+        for text in ("The test is not done because it must run on the rig.", "Nothing was merged, needs the rig."):
+            self.assertEqual(self._fallback(text), mc_boat.BOAT_FALLBACK_REASON, text)
+
+    def test_boat_receipt_rig_words_that_are_no_need(self):
+        for summary in (
+            "This work does not need to run on the rig, a Boat job can do it.",
+            "The old blocker is gone: the data is no longer only on the rig.",
+            "The check no longer needs the rig.",
+            "The key is not only on the rig.",
+            "No need to run on the rig. Blocked on review.",
+            "Nothing here needs the rig.",
+            "No step needs the rig.",
+            "No longer true that the data is only on the rig.",
+            "Tests ran on the rig, not in a Boat. Review finding open.",
+            "Tests were run on the rig, not in Boat. Review finding open.",
+            "Verified live on the rig, not in Boat. Review finding open.",
+            "Tests ran only on the rig. Review finding open.",
+            "No access to the rig CI runner.",
+            "Cannot reach the rig tunnel, so the push failed.",
+            "The e2e test failed: cannot connect to localhost:3000, the dev server crashed.",  # the sandbox's own server
+            "CI is stuck: no access to the rig's GitLab, and it must run on the rig's runner.",
+            "PyPI is not reachable from this sandbox.",
+            "waiting on CI: the run waits for a rig runner (2 runners, 36 runs queued)",
+            "The pipeline is stuck: no access to the rig runner.",
+            "push to gitlab-rig failed: merge conflict",
+            "Tests failed: 3 of 51. They ran on Boat, not on the rig.",
+            "boat-only card: no rig fallback, it waits for the Boat route",
+            "failed again after a rig fallback",
+        ):
+            self.assertIsNone(self._fallback(summary), summary)
+        # Boat reaches the rig GitLab through the tunnel. The older forms still find the cases that the tunnel refuses.
+        self.assertFalse(mc_boat._says_rig_needed("cannot reach rig GitLab CI; no access to the rig GitLab project"))
+        need = self.TWIN_RECEIPTS[1]
+        self.assertIsNone(self._fallback(need, result="done"))
+        self.assertIsNone(self._fallback(need + " Individual quota reached."))
+
+    def test_boat_receipt_rig_need_counts_only_for_a_boat_run(self):
+        named, bare = self.TWIN_RECEIPTS[1], "The chat test did not run: the gateway is only on omarchy-rig."
+        for host, summary, hit in (
+            ("boat", bare, True), (" Boat ", bare, True),
+            ("rig", named, False), ("mac", named, False),
+            ("", named, True), (None, named, True), ("", bare, False),  # an old receipt must name Boat or a sandbox
+        ):
+            got = self._fallback(summary, host=host)
+            self.assertEqual(got, mc_boat.BOAT_FALLBACK_REASON if hit else None, (host, summary))
+        # Without a receipt, the note that mc-autoclear made from it is read.
+        for summary, hit in ((named, True), (bare, False)):
+            card = {"id": "c1", "n": f"🧾 Receipt blocked (12-31 15:58, pane wC:p8P): {summary} [blocked; not an owner step]"}
+            self.assertEqual(mc_boat.boat_fallback_local_reason(card=card, receipt={}),
+                             mc_boat.BOAT_FALLBACK_REASON if hit else None, summary)
+        # The route: off Boat, except for a card that the owner binds to Boat.
+        rec = {"card": "c1", "result": "blocked", "host": "boat", "summary": named}
+        self.assertEqual(mc_boat.local_only_reason(card={"id": "c1", "risk": "research"}, receipt=rec), mc_boat.BOAT_FALLBACK_REASON)
+        self.assertIsNone(mc_boat.local_only_reason(card={"id": "c1", "risk": "research", "boatOnly": "1"}, receipt=rec))
+
+    def test_rig_needed_rule_is_linear(self):
+        t0 = time.process_time()
+        for text in ("rig " * 20000, "on the rig " * 8000, "no a or " * 10000, "only on" + " " * 40000 + "x", "needs the rig x " * 5000,
+                     "on the rig this boat " * 4000, "not needs the rig. " * 4000):
+            mc_boat._says_rig_needed(text)
+        self.assertLess(time.process_time() - t0, 3.0)
 
     def test_autogrind_run_and_start_now_route_legacy_sync_and_chief_web_to_rig_with_rigneed(self):
         ag = _load_script("mc-autogrind")
