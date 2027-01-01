@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DMARC reports of exampleorg.com; alert only on a real fault (card gr-dmarc-quiet)
+Documentation=file://%h/.local/share/omp-discord-bot-live/current/docs/dmarc-quiet/plan.md
+
+[Service]
+Type=oneshot
+TimeoutStartSec=900
+Nice=10
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/harness-tick/current/harness/bin/tick-runner dmarc-watch %h/.local/share/omp-discord-bot-live/current/systemd/dmarc-watch.steps

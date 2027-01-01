@@ -1,0 +1,4 @@
+# DMARC report check (card gr-dmarc-quiet, docs/dmarc-quiet/plan.md). Format: see self-healing-harness/bin/tick-runner.
+# tick-runner alerts in #omp-alerts after 3 failed runs in a row, then sends one recovery notice.
+# name  timeout every stage command
+reports 800     0     1     /usr/bin/python3 -u ~/.local/share/omp-discord-bot-live/current/scripts/dmarc-watch tick

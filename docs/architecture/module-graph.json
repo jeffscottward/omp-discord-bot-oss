@@ -8006,8 +8006,8 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 100,
-    "totalLines": 84349,
+    "moduleCount": 101,
+    "totalLines": 84674,
     "edgeCount": 284,
     "topLevelEdgeCount": 209,
     "lazyEdgeCount": 75,

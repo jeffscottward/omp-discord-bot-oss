@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Read the DMARC reports for exampleorg.com and alert only on a real fault (card gr-dmarc-quiet, docs/dmarc-quiet/plan.md).
+
+- `tick` (dmarc-watch.timer, daily, through tick-runner): judges the new reports, sends at most one alert.
+- `dry-run`: judges all reports of the last 90 days and prints the result; no alert, no state write.
+Exit 1 = a Gmail, DNS or alert error: nothing is marked as read and the next run tries again. tick-runner alerts after
+3 failed runs in a row. Report content is untrusted data: only checked IP addresses, domains, counts and dates leave
+this program, and no model sees it. The Gmail login (gws-work) is read-only."""
+import base64
+import datetime
+import functools
+import gzip
+import io
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+HOME = os.path.expanduser("~")
+GWS = os.environ.get("DMARC_WATCH_GWS") or f"{HOME}/.local/bin/gws-work"
+NOTIFY = os.environ.get("DMARC_WATCH_NOTIFY") or f"{HOME}/.local/bin/omp-notify"
+STATE = os.environ.get("DMARC_WATCH_STATE") or f"{HOME}/.local/state/dmarc-watch/state.json"
+
+OUR_DOMAINS = ("exampleorg.com", "exampleorg.ai")
+OUR_GOOGLE_KEY = re.compile(r"exampleorg-(com|ai)\.[a-z0-9-]+\.gappssmtp\.com")
+# These domains sign or bounce the mail of every customer, so a pass says nothing about who sent it.
+PROVIDER_DOMAINS = ("amazonses.com", "rmta.net")
+# Our sending servers are the addresses in these SPF records: Google Workspace, Resend (Amazon SES) and its second route.
+# Fixed names only: a lookup for each address in a report would let a report slow or break the run.
+SPF_ROOTS = ("_spf.google.com", "amazonses.com", "send.exampleorg.com")
+FORWARD_REASONS = ("forwarded", "trusted_forwarder", "mailing_list")
+OUTSIDE_MAX = 5           # mails per report day that failed from elsewhere; more than this alerts
+MAX_XML = 10_000_000      # bytes after unpacking
+MAX_MESSAGES = 300        # per run
+KEEP_DAYS = 40            # longer than the 30-day Gmail search
+SILENT_DAYS = 30          # no readable report for this long = the check itself is blind
+HOSTNAME = re.compile(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+")
+
+
+class BadReport(Exception):
+    """This message is not a report that can be judged; trying again would not help."""
+
+
+def under(domain, parents):
+    return any(domain == p or domain.endswith("." + p) for p in parents)
+
+
+# ---------- Gmail ----------
+
+def gws(*path, **params):
+    for wait in (5, 20, None):
+        r = subprocess.run([GWS, "gmail", "users", "messages", *path, "--params", json.dumps({"userId": "me", **params})],
+                           capture_output=True, text=True, timeout=60)
+        out = json.loads(r.stdout) if r.returncode == 0 else {"error": 1}
+        if "error" not in out:
+            return out
+        if wait:
+            time.sleep(wait)
+    raise RuntimeError(f"gws {' '.join(path)} failed with exit {r.returncode}")
+
+
+def list_ids(days):
+    ids, page = [], {}
+    while True:
+        r = gws("list", q=f'subject:"report domain" newer_than:{days}d', maxResults=500, **page)
+        ids += [m["id"] for m in r.get("messages", [])]
+        if not r.get("nextPageToken"):
+            return ids
+        page = {"pageToken": r["nextPageToken"]}
+
+
+def reporter(msg):
+    """The sender domain that passed Gmail's own DMARC check (Gmail writes the first Authentication-Results header)."""
+    for h in msg["payload"].get("headers", []):
+        if h["name"].lower() == "authentication-results":
+            m = re.search(r";\s*dmarc=pass\b[^;]*\bheader\.from=([\w.-]+)", h["value"])
+            if h["value"].startswith("mx.google.com;") and m and HOSTNAME.fullmatch(m[1].lower()):
+                return m[1].lower()
+            break
+    raise BadReport("the sender did not pass Gmail's DMARC check")
+
+
+def parts(p):
+    yield p
+    for c in p.get("parts", []):
+        yield from parts(c)
+
+
+def attachment(msg):
+    for p in parts(msg["payload"]):
+        if re.search(r"\.(zip|gz|xml)$", p.get("filename") or "", re.I):
+            body = p["body"]
+            if "attachmentId" in body:
+                body = gws("attachments", "get", messageId=msg["id"], id=body["attachmentId"])
+            data = body.get("data", "")
+            return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    raise BadReport("no zip, gz or xml attachment")
+
+
+# ---------- report ----------
+
+def unpack(data):
+    try:
+        if data[:2] == b"PK":
+            z = zipfile.ZipFile(io.BytesIO(data))
+            with z.open(z.namelist()[0]) as f:
+                data = f.read(MAX_XML + 1)
+        elif data[:2] == b"\x1f\x8b":
+            with gzip.open(io.BytesIO(data)) as f:
+                data = f.read(MAX_XML + 1)
+    except Exception as e:  # many kinds of broken archive
+        raise BadReport(f"broken archive ({type(e).__name__})")
+    if len(data) > MAX_XML:
+        raise BadReport("the report is too large")
+    return data
+
+
+def parse(xml):
+    """(report day, report ID, [failed records]) of one report; a failed record failed both SPF and DKIM for our domain."""
+    try:
+        # A report has no use for a DTD; UTF-16 would hide one from this check.
+        if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml or b"\0" in xml:
+            raise BadReport("the report holds a DTD")
+        root = ET.fromstring(xml)
+        for e in root.iter():
+            e.tag = e.tag.rsplit("}", 1)[-1]
+        text = lambda e, path: (e.findtext(path) or "").strip().lower()
+        if not under(text(root, "policy_published/domain"), OUR_DOMAINS):
+            raise BadReport("the report is for another domain")
+        when = datetime.datetime.fromtimestamp(int(text(root, "report_metadata/date_range/begin")), datetime.timezone.utc)
+        failed = []
+        for r in root.iter("record"):
+            verdict = r.find("row/policy_evaluated")
+            if "pass" in (text(verdict, "dkim"), text(verdict, "spf")):
+                continue
+            ip, count = text(r, "row/source_ip"), text(r, "row/count")
+            # "%" starts a free-text zone in an IPv6 address; it must not reach the alert.
+            if "%" in ip or not re.fullmatch(r"[0-9]{1,9}", count):
+                raise BadReport("a record has a bad address or count")
+            failed.append({
+                "ip": str(ipaddress.ip_address(ip)),
+                "count": int(count),
+                "forwarded": any(text(x, "type") in FORWARD_REASONS
+                                 or (text(x, "type") == "local_policy" and "arc=pass" in text(x, "comment"))
+                                 for x in verdict.findall("reason")),
+                # raw results: which domains did pass, ours or not
+                "passed": [text(x, "domain") for k in ("dkim", "spf") for x in r.findall(f"auth_results/{k}")
+                           if text(x, "result") == "pass"],
+            })
+        return when.date().isoformat(), text(root, "report_metadata/report_id")[:200], failed
+    except BadReport:
+        raise
+    except Exception as e:  # untrusted input: any shape is possible
+        raise BadReport(f"unreadable report ({type(e).__name__})")
+
+
+def txt(name):
+    r = subprocess.run(["resolvectl", "--json=short", "query", "-t", "TXT", name], capture_output=True, text=True, timeout=30)
+    return ["".join(json.loads(x).get("items", [])) for x in r.stdout.splitlines()] if r.returncode == 0 else []
+
+
+@functools.cache
+def sender_nets():
+    """The networks that send our mail. A lookup error fails the run: guessing would hide a fault of our own mail."""
+    nets, todo, done = [], list(SPF_ROOTS), set()
+    while todo:
+        name = todo.pop()
+        if name in done:
+            continue
+        done.add(name)
+        spf = [t for t in txt(name) if t.startswith("v=spf1 ")]
+        if not spf or len(done) > 30:
+            raise RuntimeError(f"no usable SPF record at {name}")
+        for term in spf[0].split():
+            kind, _, value = term.lstrip("+").partition(":")
+            if kind in ("ip4", "ip6"):
+                nets.append(ipaddress.ip_network(value, strict=False))
+            elif kind == "include":
+                todo.append(value)
+            elif term.startswith("redirect="):
+                todo.append(term[9:])
+    return nets
+
+
+def is_sender(ip):
+    addr = ipaddress.ip_address(ip)
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    return any(addr in n for n in sender_nets())
+
+
+def judge(rec):
+    """'own' = our own mail is broken, 'forwarded' = normal, 'outside' = counts toward the daily limit."""
+    if rec["forwarded"]:
+        return "forwarded"
+    other = [d for d in rec["passed"]
+             if d and not under(d, OUR_DOMAINS + PROVIDER_DOMAINS) and not OUR_GOOGLE_KEY.fullmatch(d)]
+    return "own" if not other and is_sender(rec["ip"]) else "outside"
+
+
+# ---------- run ----------
+
+def some(items, n=4):
+    items = sorted(set(items))
+    return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
+
+
+def read_reports(ids, state, today, log):
+    """Judge the messages and add them to `state`. Returns the own-mail faults as (day, ip, count, reporter)."""
+    own = []
+    for i in ids:
+        msg = gws("get", id=i, format="full")
+        try:
+            who = reporter(msg)
+            day, report_id, failed = parse(unpack(attachment(msg)))
+            age = (today - datetime.date.fromisoformat(day)).days
+            if not -1 <= age <= state["window"]:
+                raise BadReport("the report date is out of range")
+            key = f"{who} {report_id}"
+            if report_id and key in state["seen"]:
+                raise BadReport("this report was already read")
+        except BadReport as e:
+            log(f"{i}: skipped: {e}")
+            state["seen"][i] = today.isoformat()
+            continue
+        found = {"own": {}, "outside": {}, "forwarded": {}}  # kind -> address -> mails
+        for r in failed:
+            if r["count"]:
+                ips = found[judge(r)]
+                ips[r["ip"]] = ips.get(r["ip"], 0) + r["count"]
+        for kind, ips in found.items():
+            if ips:
+                log(f"{i}: {day} {who}: {sum(ips.values())} failed from {some(ips)}: {kind}")
+        if not any(found.values()):
+            log(f"{i}: {day} {who}: no mail failed both checks")
+        own += [(day, ip, n, who) for ip, n in found["own"].items()]
+        if found["outside"]:
+            o = state["outside"].setdefault(day, {"count": 0, "ips": [], "who": [], "alerted": False})
+            o["count"] += sum(found["outside"].values())
+            o["ips"] = sorted({*o["ips"], *found["outside"]})[:50]
+            o["who"] = sorted({*o["who"], who})[:20]
+        state["seen"][i] = state["seen"][key] = state["last_report"] = today.isoformat()
+    return own
+
+
+def alert_text(own, state):
+    """(summary, action) or None. Marks the outside days it reports."""
+    lines, actions = [], []
+    if own:
+        lines.append(f"Our own Example Org email fails both sender checks (SPF and DKIM), so it can land in spam: "
+                     f"{sum(x[2] for x in own)} mails on {some(x[0] for x in own)}, sent from {some(x[1] for x in own)} "
+                     f"(reported by {some(x[3] for x in own)}).")
+        actions.append("Check the SPF and DKIM records of exampleorg.com (and exampleorg.ai) against Google Workspace and Resend.")
+    days = {d: o for d, o in state["outside"].items() if o["count"] > OUTSIDE_MAX and not o["alerted"]}
+    if days:
+        lines.append(f"Someone else may be sending email as Example Org: {sum(o['count'] for o in days.values())} failed "
+                     f"mails on {some(days)}, from {some(ip for o in days.values() for ip in o['ips'])} "
+                     f"(reported by {some(w for o in days.values() for w in o['who'])}).")
+        actions.append("Check if one of these servers is a tool we use; if not, no step is needed.")
+        for o in days.values():
+            o["alerted"] = True
+    return ("📧 " + " ".join(lines), " ".join(actions)) if lines else None
+
+
+def send(summary, action):
+    r = subprocess.run([NOTIFY, "--kind", "error", "--summary", summary[:1200], "--action", action[:400]],
+                       capture_output=True, text=True, timeout=90)
+    if r.returncode:
+        raise RuntimeError(f"omp-notify failed with exit {r.returncode}: {r.stdout.strip()[:200]}")
+
+
+def new_state(window):
+    return {"seen": {}, "outside": {}, "last_report": None, "window": window}
+
+
+def load_state(today):
+    if not os.path.exists(STATE):
+        return {**new_state(KEEP_DAYS), "last_report": today.isoformat()}
+    with open(STATE) as f:  # a broken file fails the run; an empty state would repeat old alerts
+        return json.load(f)
+
+
+def save_state(state, today):
+    oldest = (today - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+    state["seen"] = {k: v for k, v in state["seen"].items() if v >= oldest}
+    state["outside"] = {k: v for k, v in state["outside"].items() if k >= oldest}
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(STATE + ".tmp", STATE)
+
+
+def main(argv, today=None, log=print):
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    if argv == ["dry-run"]:
+        state = new_state(100)
+        ids = list_ids(90)
+        own = read_reports(ids, state, today, log)
+        found = alert_text(own, state)
+        log(f"{len(ids)} messages. " + (f"ALERT: {found[0]} | {found[1]}" if found else "No alert."))
+        return 0
+    if argv != ["tick"]:
+        log("usage: dmarc-watch tick|dry-run")
+        return 2
+    state = load_state(today)
+    # Oldest first, and a limit: a flood of mail must not use up the time of every run.
+    new = [i for i in reversed(list_ids(30)) if i not in state["seen"]][:MAX_MESSAGES]
+    found = alert_text(read_reports(new, state, today, log), state)
+    if found:
+        send(*found)
+    save_state(state, today)
+    log(f"{len(new)} new messages, {'1 alert' if found else 'no alert'}")
+    quiet = (today - datetime.date.fromisoformat(state["last_report"])).days
+    if quiet > SILENT_DAYS:
+        log(f"no readable DMARC report for {quiet} days: check the rua address in _dmarc.exampleorg.com and the Gmail search")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

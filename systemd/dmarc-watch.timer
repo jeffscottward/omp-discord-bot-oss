@@ -1,0 +1,9 @@
+[Unit]
+Description=DMARC report check, once a day
+
+[Timer]
+OnCalendar=*-*-* 08:10
+Persistent=true
+
+[Install]
+WantedBy=timers.target
