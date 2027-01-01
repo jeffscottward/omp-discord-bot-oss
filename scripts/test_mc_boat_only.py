@@ -420,6 +420,21 @@ class Autogrind(unittest.TestCase):
             self.assertIn("starting on Boat again (no rig fallback)", log)
             self.assertFalse(any(cmd[-4:] == ["field", "c-bo", "boat", "off"] for cmd in mc_cmds))
 
+    def test_rig_field_moves_the_next_start_but_not_of_a_boat_only_card(self):
+        """Card boat-receipt-needs-rig-field: the field decides, whatever the summary says."""
+        for cid, extra, off in (("c-bo", {"boatOnly": "1"}, False), ("c-plain", {}, True)):
+            for need in ("option quotes", False):
+                with self.subTest(cid=cid, need=need), tempfile.TemporaryDirectory() as td:
+                    rec = {cid: {"card": cid, "result": "blocked", "host": "boat", "summary": "The source data is not in the checkout.",
+                                 "needsRig": need, "tsMs": 1_760_000_000_000 - 20 * 60_000}}
+                    _, launched, mc_cmds, _ = self._run_autogrind_hermetic(
+                        self.ag, td, [self.card(cid, **extra)], dry_run=False, lane_map={cid: "claude" if off else "neon"}
+                        if need and off else {cid: "neon"}, receipts=rec)
+                    self.assertEqual(len(launched), 1)
+                    to_rig = off and bool(need)
+                    self.assertEqual(launched[0]["boat"] == "off", to_rig)
+                    self.assertEqual(any(cmd[-4:] == ["field", cid, "boat", "off"] for cmd in mc_cmds), to_rig)
+
     def test_run_refuses_rig_override_card(self):
         with tempfile.TemporaryDirectory() as td:
             c = self.card("c-bo", boatOnly="1", boat="off", rigNeed="GPU")

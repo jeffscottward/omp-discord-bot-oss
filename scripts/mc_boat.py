@@ -592,6 +592,36 @@ def _says_rig_needed(text: str) -> bool:
     return any(not _RIG_NEED_NEGATED_RE.search(text[max(0, m.start() - 60):m.start()]) for m in _RIG_NEEDED_RE.finditer(text))
 
 
+# Card boat-receipt-needs-rig-field (owner yes 2026-12-31): a Boat job says "this needs the rig" in the receipt field
+# `needsRig` (mc receipt ... --needs-rig "<what>"|no). A blocked summary with one of these names must answer with it.
+_NAMES_THE_RIG_RE = re.compile(
+    rf"(?<!\w)(?<!\w-)(?:{_RIG_NAME}|rig[- ]only\b|remote-?vps\b|tailscale\b)"
+    # The home folder in a sandbox is /home/user, so `~` can also be a sandbox path; /home/owner never is.
+    r"|(?:~|\$HOME|\$\{HOME\})/(?:\.omp|\.config|\.local|Documents)\b|/home/owner\b",
+    re.I,
+)
+NEEDS_RIG_MAX = 200
+# "no", also with a reason ("no, only mentioned"); "no ssh key for the rig" is a need. The same pattern as in kit/bin/mc.
+_NEEDS_RIG_NO_RE = re.compile(r"(?:no|none|false|n/a)\s*(?:$|[.,;:!(–—]|--? )", re.I)
+
+
+def clean_needs_rig(val: object) -> str | bool | None:
+    """The receipt field `needsRig`: one line of text (what the work needs), False ("no"), or None (not given, unusable)."""
+    if val is False:
+        return False
+    # Without the leading dashes, which mc would read as a missing value: it would refuse the whole receipt.
+    text = " ".join(val.split()).lstrip("- ")[:NEEDS_RIG_MAX] if isinstance(val, str) else ""
+    return False if _NEEDS_RIG_NO_RE.match(text) else text or None
+
+
+def needs_rig_args(rec: dict | None) -> list[str]:
+    """The `mc receipt` arguments that keep the field of `rec` in a new receipt. mc takes them only with `blocked`."""
+    need = clean_needs_rig((rec or {}).get("needsRig"))
+    if need is None or (rec or {}).get("status") != "blocked":
+        return []
+    return ["--needs-rig", need or "no"]
+
+
 def task_header_lines(task_text: str) -> str:
     """First 25 lines of task_text plus the first 25 lines after a leading `---` divider (mc-autogrind write_brief)."""
     if not task_text:
@@ -630,6 +660,10 @@ def boat_fallback_local_reason(
             return None
         if str(receipt.get("result") or "").strip().lower() == "done":
             return None
+        # The field wins over the words of the summary, also over the quota words.
+        need = clean_needs_rig(receipt.get("needsRig"))
+        if need is not None:
+            return BOAT_FALLBACK_REASON if need else None
         text = str(receipt.get("summary") or "")
     else:
         note = str(c.get("n") or "").lstrip()
@@ -3130,7 +3164,7 @@ def extract_sandbox_id(stdout: str) -> str:
     return ""
 
 
-def parse_boat_receipt(raw: str) -> dict[str, str] | None:
+def parse_boat_receipt(raw: str) -> dict[str, str | bool] | None:
     """Parse `/tmp/mc-boat-receipt.json` written by a Boat worker OMP run."""
     text = (raw or "").strip()
     if not text:
@@ -3147,11 +3181,14 @@ def parse_boat_receipt(raw: str) -> dict[str, str] | None:
     summary = str(obj.get("summary") or "").strip()
     if not summary:
         return None
-    out: dict[str, str] = {"status": status, "summary": summary[:400]}
+    out: dict[str, str | bool] = {"status": status, "summary": summary[:400]}
     for key in ("verified", "evidence", "pr"):
         val = obj.get(key)
         if isinstance(val, str) and val.strip():
             out[key] = val.strip()[:400]
+    need = clean_needs_rig(obj.get("needsRig"))
+    if need is not None and status == "blocked":
+        out["needsRig"] = need
     return out
 
 
@@ -4707,8 +4744,9 @@ _MC_RECEIPT_VALUE_FLAGS = frozenset({
     "--evidence", "--verified", "--q", "--src", "--blocked-by",
     "--flow", "--followup", "--until", "--window",
     "--usage", "--review-rounds", "--ci-first-pass",  # card safo-outcome-log-routing
+    "--reviewer-model", "--needs-rig",
 })
-_MC_RECEIPT_BOOL_FLAGS = frozenset({"--decisions-none"})
+_MC_RECEIPT_BOOL_FLAGS = frozenset({"--decisions-none", "--no-time-gate"})
 _MC_RECEIPT_OUT_PATH_RE = re.compile(r"->\s+(\S+\.json)\s*$")
 
 
@@ -4758,6 +4796,20 @@ def build_boat_forward_cmd(
         "127.0.0.1",
         sandbox_id,
     ]
+
+
+def _check_needs_rig(argv: list[str]) -> tuple[bool, str]:
+    """Refuse a blocked receipt whose summary names the rig and that does not answer `--needs-rig`."""
+    if len(argv) < 3 or argv[2] != "blocked" or "--needs-rig" in argv:
+        return True, ""
+    summary = McBridgeServer._parse_receipt_argv_fallback(argv)["summary"]
+    if not _NAMES_THE_RIG_RE.search(summary) and not boat_fallback_local_reason(
+            receipt={"result": "blocked", "host": "boat", "summary": summary}):
+        return True, ""
+    return False, (
+        "the blocked summary names the rig. File the receipt again with --needs-rig \"<what the work needs there>\" when the "
+        "work cannot be finished in this sandbox (the next start then runs outside Boat, except for a Boat-only card), or with --needs-rig no when the "
+        "summary only mentions the rig")
 
 
 def validate_bridge_argv(argv: list[str], card_id: str, *, read_only: bool = False) -> tuple[bool, str]:
@@ -4821,7 +4873,10 @@ def validate_bridge_argv(argv: list[str], card_id: str, *, read_only: bool = Fal
                         return False, "host filesystem paths are not allowed in bridged --evidence"
                     i += 2
                     continue
+                if low.startswith("--needs-rig="):
+                    return False, "use two-token '--needs-rig \"<what>\"' (equals form is not parsed by mc)"
                 i += 1
+            return _check_needs_rig(argv)
         return True, ""
 
     if cmd == "add":
@@ -5566,11 +5621,12 @@ class McBridgeServer:
         return os.path.join(HOME, "Documents", "reports", "web", "chief", "receipts")
 
     @staticmethod
-    def _parse_receipt_argv_fallback(argv: list[str]) -> dict[str, str]:
+    def _parse_receipt_argv_fallback(argv: list[str]) -> dict[str, str | bool]:
         status = argv[2].strip().lower() if len(argv) >= 3 else ""
         summary_parts: list[str] = []
         evidence_parts: list[str] = []
         verified = ""
+        need: str | bool | None = None
         i = 3
         while i < len(argv):
             tok = argv[i]
@@ -5584,6 +5640,8 @@ class McBridgeServer:
                     evidence_parts.append(val)
                 elif low == "--verified" and val:
                     verified = val
+                elif low == "--needs-rig":
+                    need = clean_needs_rig(val)
                 i += 2
                 continue
             if any(low.startswith(f + "=") for f in _MC_RECEIPT_VALUE_FLAGS):
@@ -5592,8 +5650,7 @@ class McBridgeServer:
                     verified = val.strip()
                 i += 1
                 continue
-            if not tok.startswith("-"):
-                summary_parts.append(tok.strip())
+            summary_parts.append(tok.strip())  # also "-RemoteVPS": mc keeps each word that is no known flag
             i += 1
         return {
             "status": status,
@@ -5601,6 +5658,7 @@ class McBridgeServer:
             "verified": verified,
             "evidence": "; ".join(evidence_parts),
             "pr": "",
+            **({} if need is None else {"needsRig": need}),
         }
 
     def _record_success_side_effects(self, argv: list[str], stdout: str = "") -> None:
@@ -5630,6 +5688,9 @@ class McBridgeServer:
                             rec["verified"] = str(disk["verified"]).strip()
                         if any(disk.get(k) for k in ("q", "src", "blockedBy", "until", "window")):
                             rec["linked"] = "1"  # mc-boat-worker must not replace this receipt
+                        need = clean_needs_rig(disk.get("needsRig"))
+                        if need is not None:
+                            rec["needsRig"] = need
                         ev = disk.get("evidence")
                         if isinstance(ev, list):
                             rec["evidence"] = "; ".join(str(x) for x in ev if x)

@@ -7902,7 +7902,7 @@
       "kit/bin"
     ],
     "moduleCount": 99,
-    "totalLines": 83967,
+    "totalLines": 84052,
     "edgeCount": 282,
     "topLevelEdgeCount": 207,
     "lazyEdgeCount": 75,
@@ -7935,7 +7935,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 6082
+        "lines": 6143
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7947,11 +7947,11 @@
       },
       {
         "path": "kit/bin/mc",
-        "lines": 3275
+        "lines": 3289
       },
       {
         "path": "scripts/mc-boat-worker",
-        "lines": 2396
+        "lines": 2404
       },
       {
         "path": "scripts/mc_missing_repo.py",
@@ -8087,7 +8087,7 @@
       },
       {
         "path": "scripts/mc_mac.py",
-        "lines": 717
+        "lines": 719
       },
       {
         "path": "scripts/mc_autogrind_stale.py",

@@ -99,6 +99,8 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
   mc receipt <id> <done|failed|blocked> <summary...> [--verified live|tests|typecheck|none] [--evidence TEXT]...
                                 [--q URL|--src URL] [--blocked-by CARD[,CARD]] [--decisions-none] [--flow full|short]
                                 [--until ISO | --window remotevps-deploy|market-closed]  [--no-time-gate]  (blocked only: the card waits for that time; a blocked summary that names a time gate without them is refused unless --no-time-gate)
+                                [--needs-rig "<what>"|no]  (blocked only: the work needs the rig, so the next start does not go to Boat;
+                                no = the summary only mentions the rig. A Boat job must give it when its summary names the rig)
                                 Owner 2026-10-31 (card sdlc-standard-flow, flow.md): a done receipt needs --verified
                                 live|tests (none/typecheck refused) and at least one --evidence; a full-flow card (task
                                 file `Flow: full` or --flow full) also needs a CI/review evidence item and the review
@@ -2607,6 +2609,18 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
             if k + 1 >= len(rest):
                 sys.exit(f"{flag} needs a value")
             extra[key] = rest[k + 1].strip() if key in ("q", "src") else rest[k + 1][:300]; rest = rest[:k] + rest[k + 2:]
+    # Card boat-receipt-needs-rig-field (owner yes 2026-12-31): the blocked work needs the rig, so mc-autogrind keeps the
+    # next start off Boat (mc_boat.boat_fallback_local_reason); "no" = the summary only mentions the rig.
+    if any(x.startswith("--needs-rig=") for x in rest) or rest.count("--needs-rig") > 1:
+        sys.exit('use --needs-rig "<what>" one time, as two arguments')
+    if "--needs-rig" in rest:
+        k = rest.index("--needs-rig")
+        need = " ".join(rest[k + 1].split())[:200] if k + 1 < len(rest) else ""
+        if not need or need.startswith("--"):
+            sys.exit("--needs-rig needs a value: what the work needs on the rig, or no")
+        if a[2] != "blocked":
+            sys.exit("--needs-rig goes only with a blocked receipt")
+        extra["needsRig"] = False if re.match(r"(?:no|none|false|n/a)\s*(?:$|[.,;:!(–—]|--? )", need, re.I) else need; rest = rest[:k] + rest[k + 2:]
     # Card safo-outcome-log-routing: outcome log flags (the line itself is written after the receipt file).
     oflags = {}
     for flag in ("--usage", "--review-rounds", "--ci-first-pass", "--reviewer-model"):

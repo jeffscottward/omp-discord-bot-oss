@@ -1142,6 +1142,7 @@ def _setup_repo_and_context(
                 f"`mc beat {card}`, `mc status {card} ...`, "
                 f"and `mc receipt {card} done|failed|blocked \"<summary>\" --verified tests --evidence \"<verified findings>\" --decisions-none`.\n"
                 f"   - Before exiting, file `mc receipt {card} ...` directly. You may also write `/tmp/mc-boat-receipt.json` as a fallback if the bridge drops.\n"
+                f"   - Blocked because the work needs the rig (its files, services, network or hardware)? Add `--needs-rig \"<what>\"` to the blocked receipt; the next start then runs outside Boat (a Boat-only card stays on Boat). Add `--needs-rig no` when the summary only mentions the rig.\n"
             )
         else:
             mc_step = (
@@ -1150,6 +1151,7 @@ def _setup_repo_and_context(
                 f'{{"status": "done", "summary": "<concise verified findings>", "verified": "tests", "evidence": "<verified check/findings>"}}\n'
                 f"```\n"
                 f'Use `"status": "blocked"` or `"failed"` if you cannot finish cleanly. '
+                f'When the work needs the rig (its files, services, network or hardware), use `"status": "blocked"` and add `"needsRig": "<what>"`; the next start then runs outside Boat (a Boat-only card stays on Boat). Use `"needsRig": false` when the summary only mentions the rig. '
                 f"The host worker on `omarchy-rig` reads `/tmp/mc-boat-receipt.json` and files the official `mc receipt` for you.\n"
             )
         context_md = (
@@ -1172,6 +1174,7 @@ def _setup_repo_and_context(
                 f"`mc field {card} l|coord ...`, `mc add <id> backlog <area> <title> --why-not-fixed \"<kind>: <why>\"`, "
                 f"and `mc receipt {card} done|failed|blocked \"<summary>\" --verified tests --evidence \"<PR or SHA>\" --review-rounds <N> --ci-first-pass yes|no|na --decisions-none` (the mc shim adds the job's tokens).\n"
                 f"   - Before exiting, file `mc receipt {card} ...` directly. You may also write `/tmp/mc-boat-receipt.json` as a fallback if the bridge drops.\n"
+                f"   - Blocked because the work needs the rig (its files, services, network or hardware)? Add `--needs-rig \"<what>\"` to the blocked receipt; the next start then runs outside Boat (a Boat-only card stays on Boat). Add `--needs-rig no` when the summary only mentions the rig.\n"
             )
         else:
             mc_step = (
@@ -1180,6 +1183,7 @@ def _setup_repo_and_context(
                 f'{{"status": "done", "summary": "<concise verified result>", "verified": "tests", "evidence": "<PR URL or commit SHA>", "pr": "<PR URL if opened>"}}\n'
                 f"```\n"
                 f'Use `"status": "blocked"` or `"failed"` if you cannot finish cleanly. '
+                f'When the work needs the rig (its files, services, network or hardware), use `"status": "blocked"` and add `"needsRig": "<what>"`; the next start then runs outside Boat (a Boat-only card stays on Boat). Use `"needsRig": false` when the summary only mentions the rig. '
                 f"The host worker on `omarchy-rig` reads `/tmp/mc-boat-receipt.json` and files the official `mc receipt` for you.\n"
             )
         context_md = (
@@ -2152,6 +2156,8 @@ def main(argv: list[str] | None = None) -> int:
                     _mc("set", args.card, "partial", f"⚠️ reported done, but the push failed. {push_note}"[:580])
                 receipt = {"status": "blocked", "summary": f"Boat {sandbox_id}: {push_note}",
                            "evidence": str(agent_rec.get("evidence") or agent_rec.get("pr") or "")}
+                if "needsRig" in agent_rec:
+                    receipt["needsRig"] = agent_rec["needsRig"]
                 bridge_receipt = None
             elif push_state == "pending" and agent_status:
                 named = f"{push_note} {agent_summary}".strip()
@@ -2159,7 +2165,8 @@ def main(argv: list[str] | None = None) -> int:
                     receipt = {**agent_rec, "summary": named}
                 elif args.card and not bridge_receipt.get("linked"):  # a new receipt would drop an owner question or wait
                     ev = str(bridge_receipt.get("evidence") or "")
-                    _file_receipt(args.card, agent_status, named, "--no-time-gate", *(["--evidence", ev] if ev else []))
+                    _file_receipt(args.card, agent_status, named, "--no-time-gate", *(["--evidence", ev] if ev else []),
+                                  *map(_scrub, mc_boat.needs_rig_args(bridge_receipt)))
         # Commits, changed files, a push to the rig GitLab or an unknown push state: the job did work, so the receipt below
         # says where it is.
         worked = push_state not in ("", "clean") or any(row["dirty"] != "0" for row in push_rows) \
@@ -2328,6 +2335,7 @@ def main(argv: list[str] | None = None) -> int:
                         rcmd += ["--followup", orphan_cid]
                 if receipt.get("evidence") or pr_fb:
                     rcmd += ["--evidence", _scrub(receipt.get("evidence") or pr_fb)]
+                rcmd += map(_scrub, mc_boat.needs_rig_args(receipt))
                 if push_state in ("failed", "pending"):
                     rcmd.append("--no-time-gate")  # a time in the push error is no wait condition
                 _file_receipt(*rcmd[1:])

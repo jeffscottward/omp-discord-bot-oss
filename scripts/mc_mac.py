@@ -358,6 +358,8 @@ def mac_ineligible_reason(
     ):
         if kind == "boat-limit":
             limit = str((receipt or {}).get("summary") or (card or {}).get("n") or "")
+            need = mc_boat.clean_needs_rig((receipt or {}).get("needsRig"))
+            limit = f"{need}. {limit}" if need else limit  # "GPU" in the field is a hardware need too
         if kind in _OVER_SSH_KINDS or why in ("card host=mac", "card host=omarchy-mac", "risk=kb-build", "task Risk: kb-build"):
             continue
         return why

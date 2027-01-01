@@ -175,6 +175,10 @@ class MacFirst(unittest.TestCase):
         rec = {"result": "blocked", "summary": "Boat sandbox: requires the local rig, it needs CUDA on the rig GPU"}
         self.assertIn("GPU", mc_mac.mac_ineligible_reason(cwd=self.repo, receipt=rec))
         self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=self.repo, receipt={**rec, "summary": "Boat sandbox: cannot reach localhost"}))
+        # Card boat-receipt-needs-rig-field: the field is read like the summary.
+        rec = {"result": "blocked", "host": "boat", "summary": "No result.", "needsRig": "CUDA on the rig GPU"}
+        self.assertIn("GPU", mc_mac.mac_ineligible_reason(cwd=self.repo, receipt=rec))
+        self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=self.repo, receipt={**rec, "needsRig": "option quotes"}))
 
     def test_repo_without_a_boat_route_uses_the_mac(self):
         for url in ("https://github.com/owner/knowledge-bases.git", "gitlab-rig:owner/thing", None):

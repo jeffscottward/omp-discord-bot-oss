@@ -13,6 +13,7 @@ import os
 import re
 os.environ.setdefault("MC_BOAT_AUTO_OFF", "1")  # unit tests cover the old auto-flag writer; live runs keep it off
 import stat
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8285,6 +8286,124 @@ sys.exit(0)
             self.assertTrue(started_rows and started_rows[-1].get("ompVersion") == "19.8.6", started_rows)
 
 
+class TestNeedsRigField(unittest.TestCase):
+    """Card boat-receipt-needs-rig-field: a Boat job says in a receipt field that the work needs the rig."""
+
+    PLAIN = "Work cannot continue here. The source data is not in the checkout."
+    PHRASE = "Blocked in Boat.dev cloud sandbox: cannot reach RemoteVPS."
+    QUOTA = "Individual quota reached"
+
+    def reason(self, summary, card=None, **rec):
+        return mc_boat.boat_fallback_local_reason(
+            card=card, receipt={"card": "c1", "result": "blocked", "host": "boat", "summary": summary, **rec})
+
+    def test_field_decides_before_the_words(self):
+        for summary in (self.PLAIN, self.PHRASE, self.QUOTA, ""):
+            self.assertEqual(self.reason(summary, needsRig="option quotes"), mc_boat.BOAT_FALLBACK_REASON, summary)
+            self.assertIsNone(self.reason(summary, needsRig=False), summary)
+        # Old receipts, and values that say nothing: the phrase list decides as before.
+        for rec in ({}, {"needsRig": ""}, {"needsRig": None}, {"needsRig": 7}, {"needsRig": True}):
+            self.assertIsNone(self.reason(self.PLAIN, **rec))
+            self.assertEqual(self.reason(self.PHRASE, **rec), mc_boat.BOAT_FALLBACK_REASON)
+        self.assertIsNone(self.reason(self.PLAIN, needsRig="x", result="done"))
+        self.assertIsNone(self.reason(self.PLAIN, card={"id": "c2"}, needsRig="x"))  # receipt of another card
+
+    def test_boat_only_card_stays_on_boat(self):
+        rec = {"card": "c1", "result": "blocked", "host": "boat", "summary": self.PLAIN, "needsRig": "option quotes"}
+        kw = dict(repo_remote="https://github.com/o/r.git", cwd="/tmp/r", receipt=rec)
+        self.assertEqual(mc_boat.local_only_reason(card={"id": "c1"}, **kw), mc_boat.BOAT_FALLBACK_REASON)
+        self.assertIsNone(mc_boat.local_only_reason(card={"id": "c1", "boatOnly": "1"}, **kw))
+
+    def test_bridge_refuses_a_blocked_receipt_that_names_the_rig(self):
+        def ok(*args, read_only=False, result="blocked"):
+            return mc_boat.validate_bridge_argv(["receipt", "c1", result, *args], "c1", read_only=read_only)
+        named = (self.PHRASE, "The option quotes are stored on omarchy-rig; this sandbox has no copy.", "needs rig GPU",
+                 "the rig has the data", "rig-only step left", "no Tailscale here", "edit ~/.config/x first",
+                 "Individual quota reached; the rig has the data", "see /home/owner/Documents/x",
+                 "/home/owner/Github/x is missing", "- the quotes are stored on omarchy-rig", "-RemoteVPS unreachable",
+                 "--rig only data", "blocked: -RemoteVPS unreachable")
+        for summary in named:
+            good, why = ok(summary)
+            self.assertFalse(good, summary)
+            self.assertIn("--needs-rig", why)
+            self.assertFalse(ok("--decisions-none", *summary.split(), read_only=True)[0], summary)
+            for val in ("the option quotes", "no"):
+                self.assertEqual(ok(summary, "--needs-rig", val), (True, ""), summary)
+                self.assertEqual(ok("--needs-rig", val, summary), (True, ""), summary)
+            for result in ("done", "failed"):
+                self.assertTrue(ok(summary, result=result)[0], summary)
+        for summary in (self.PLAIN, "the trigger test fails", "waiting on CI: PR #7", "the rig GitLab pipeline is red",
+                        "a rigorous review found a leak", "the rig-gitlab tunnel is slow"):
+            self.assertEqual(ok(summary), (True, ""), summary)
+        self.assertFalse(ok(self.PHRASE, "--needs-rig=quotes")[0])
+        # A name in another argument is no summary.
+        self.assertTrue(ok(self.PLAIN, "--evidence", "tested with the rig")[0])
+
+    def test_fallback_file(self):
+        def need(val, status="blocked"):
+            rec = mc_boat.parse_boat_receipt(json.dumps({"status": status, "summary": "s", "needsRig": val}))
+            return rec.get("needsRig", "absent")
+        self.assertEqual(need(" option\n quotes "), "option quotes")
+        self.assertEqual(need("x" * 500), "x" * 200)
+        self.assertEqual(need("no ssh key for the rig"), "no ssh key for the rig")
+        self.assertEqual(need("--gpu run"), "gpu run")  # mc refuses a value that looks like a flag
+        for val in (False, "no", " No ", "none", "N/A", "false", "No.", "no, only mentioned"):
+            self.assertIs(need(val), False)
+        for val in ("", "  ", "--", 7, True, None, ["x"]):
+            self.assertEqual(need(val), "absent")
+        for status in ("done", "failed"):
+            self.assertEqual(need("quotes", status), "absent")
+
+    def test_bridge_receipt_keeps_the_field(self):
+        parse = mc_boat.McBridgeServer._parse_receipt_argv_fallback
+        rec = parse(["receipt", "c1", "blocked", "no", "data", "--needs-rig", "option quotes"])
+        self.assertEqual((rec["summary"], rec["needsRig"]), ("no data", "option quotes"))
+        self.assertNotIn("needsRig", parse(["receipt", "c1", "blocked", "no data"]))
+        with tempfile.TemporaryDirectory() as td:
+            for val, args in (("option quotes", ["--needs-rig", "option quotes"]), (False, ["--needs-rig", "no"])):
+                with open(os.path.join(td, "c1.json"), "w", encoding="utf-8") as f:
+                    json.dump({"result": "blocked", "summary": "s", "needsRig": val}, f)
+                srv = mc_boat.McBridgeServer(mc_bin="/bin/true", card_id="c1", pane_id="", extra_env={"MC_RECEIPTS": td})
+                srv._record_success_side_effects(["receipt", "c1", "blocked", "s"])
+                self.assertEqual(mc_boat.needs_rig_args(srv.receipt_filed), args)
+
+    def test_mc_receipt_writes_the_field(self):
+        with tempfile.TemporaryDirectory() as td:
+            items = os.path.join(td, "items.json")
+            with open(items, "w", encoding="utf-8") as f:
+                json.dump({"items": [{"id": "c1", "t": "T", "s": "running", "area": "meta-dev"}]}, f)
+            env = {**os.environ, "MC_DIR": td, "MC_ITEMS": items, "MC_NO_HERDR": "1", "MC_OUTCOME_LOG": "0", "MC_RECEIPT_HOST": "boat",
+                   "MC_RECEIPTS": os.path.join(td, "receipts")}
+
+            def mc(*args):
+                path = os.path.join(td, "receipts", "c1.json")
+                if os.path.exists(path):
+                    os.remove(path)
+                r = subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "kit", "bin", "mc"), "receipt", "c1", *args],
+                                   env=env, capture_output=True, text=True, timeout=60)
+                if not os.path.exists(path):
+                    self.assertNotEqual(r.returncode, 0)
+                    return r.stderr
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+
+            rec = mc("blocked", self.PLAIN, "--needs-rig", "option\n quotes")
+            self.assertEqual((rec["needsRig"], rec["summary"]), ("option quotes", self.PLAIN))
+            self.assertEqual(mc_boat.boat_fallback_local_reason(card={"id": "c1"}, receipt=rec), mc_boat.BOAT_FALLBACK_REASON)
+            for val in ("no", "none", "false", "N/A", "No.", "no, only mentioned", "no (only mentioned)", "no - only mentioned", "no — only mentioned"):
+                self.assertIs(mc("blocked", "--needs-rig", val, self.PHRASE)["needsRig"], False, val)
+            # What the worker passes on from the fallback file is a receipt that mc takes.
+            for val in ("--gpu run", "- quotes", "x" * 500, "none", "no ssh key for the rig", "no, only mentioned"):
+                fb = mc_boat.parse_boat_receipt(json.dumps({"status": "blocked", "summary": "s", "needsRig": val}))
+                self.assertEqual(mc("blocked", "s", *mc_boat.needs_rig_args(fb))["needsRig"], fb["needsRig"], val)
+            self.assertNotIn("needsRig", mc("blocked", self.PHRASE))
+            for args in (("failed", "s", "--needs-rig", "x"), ("blocked", "s", "--needs-rig", " "), ("blocked", "s", "--needs-rig"),
+                         ("done", "s", "--verified", "tests", "--evidence", "e", "--flow", "short", "--needs-rig", "x"),
+                         ("blocked", "s", "--needs-rig", "--decisions-none"), ("blocked", "s", "--needs-rig=x"),
+                         ("blocked", "s", "--needs-rig", "x", "--needs-rig", "y")):
+                self.assertIn("--needs-rig", mc(*args), args)
+
+
 class TestBoatPendingPush(unittest.TestCase):
     """Card boat-stranded-push-recovery: `omp -p` exits while the agent's `git push &` still runs, and the push dies
     with it. The job must end with the commits on origin or with a blocked receipt that names them.
@@ -8353,7 +8472,8 @@ subprocess.run(["git", "commit", "-qm", "work"], check=True)
 rec = mode.get("receipt")
 if rec and mode["bridge"]:
     subprocess.run([os.path.expanduser("~/.local/bin/mc"), "receipt", {self.CARD!r}, rec["status"], rec["summary"],
-                    "--verified", "tests", "--evidence", "pull/7", "--decisions-none"], check=True)
+                    "--verified", "tests", "--evidence", "pull/7", "--decisions-none",
+                    *(["--needs-rig", rec["needsRig"]] if "needsRig" in rec else [])], check=True)
 elif rec:
     open({td!r} + "/mc-boat-receipt.json", "w").write(json.dumps(mode["receipt"]))
 push = subprocess.Popen(["git", "push", "origin", "HEAD"], start_new_session=True,
@@ -8446,6 +8566,26 @@ push.wait()
         self.assertIn("review found a leak", recs[1][3][:600])
         self.assertIn("pull/7", recs[1])  # the evidence is kept
         self.assertEqual(self.on_origin(self.BRANCH), "")
+
+    def test_rig_field_stays_in_each_receipt_that_the_worker_files(self):
+        rec = {"status": "blocked", "summary": "the quotes are not here", "needsRig": "option quotes"}
+        ci_wait = {**rec, "summary": "waiting on CI: PR #7"}
+        for what, kw, n in (("failed push, bridge", {"receipt": ci_wait, "hook": "exit 1", "bridge": True}, 2),
+                            ("pending push, bridge", {"bridge": True}, 2), ("pending push, file", {}, 1),
+                            ("failed push", {"receipt": ci_wait, "hook": "exit 1"}, 1)):
+            with self.subTest(what):
+                for p in (self.mc_log, os.path.join(self.td, "mc-boat-receipt.json")):
+                    if os.path.exists(p):
+                        os.remove(p)
+                shutil.rmtree(self.repo, ignore_errors=True)
+                recs, sha, _ = self.run_job(**{"receipt": rec, **kw})
+                self.assertEqual(len(recs), n, recs)
+                self.assertIn(sha, recs[-1][3])
+                self.assertEqual(recs[-1][recs[-1].index("--needs-rig") + 1], "option quotes")
+
+    def test_rig_field_no_stays_no(self):
+        recs, _, _ = self.run_job(receipt={"status": "blocked", "summary": "leak; the rig is fine", "needsRig": False})
+        self.assertEqual(recs[0][recs[0].index("--needs-rig") + 1], "no")
 
     def test_ci_wait_receipt_means_the_commits_should_be_on_origin(self):
         """mc-spawn ci_watch resumes a "waiting on CI" receipt in a new sandbox, which would not have the commits."""
