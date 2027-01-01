@@ -220,7 +220,11 @@ def build_remote_script(
     model_flag = f"--model {shlex.quote(model)} " if model else ""
     nice_n = max(0, min(19, int(nice_level)))
     job = re.sub(r"[^A-Za-z0-9._-]+", "-", card or branch)
+    # Never a target of `publish`. The base can be the job's own branch: an open pull request goes on. `publish` itself
+    # refuses the default branch, which it asks the origin for.
+    q_no_target = "|".join(["main", "master"] + ([] if own_base(branch, base_branch) else [shlex.quote(base_branch)]))
 
+    pr_base = f" (the branch that your open pull request goes into; without one {base_branch})" if origin else ""
     prompt = (
         f"Read {work_dir}/task.md and complete the task in this git checkout ({work_dir}/repo) on branch {branch}. "
         f"You are running as a headless overflow worker on omarchy-mac; do not open GUI windows or touch desktop apps. "
@@ -244,12 +248,12 @@ def build_remote_script(
         + (notes + " " if notes else "")
         + ("" if not origin else f"`publish` pushes your commits to the branch {branch} on the repo's origin; use it and never `git push` alone "
            f"(`publish --to <branch>` for the branch of another open pull request). ")
-        + ("" if not origin else f"`gh` runs on omarchy-rig for {github} (this machine has no GitHub login): `gh pr create --head {branch} "
+        + ("" if not origin else f"`gh` runs on omarchy-rig for {github} (this machine has no GitHub login). Only when {branch} has no open pull request: `gh pr create --head {branch} "
            f"--base {base_branch} --title ... --body-file - < body.md`. " if github else
-           f"This repo is not on GitHub: `publish -o merge_request.create -o merge_request.target={base_branch}` pushes and "
+           f"This repo is not on GitHub. Only when {branch} has no open merge request: `publish -o merge_request.create -o merge_request.target={base_branch}` pushes and "
            f"opens the merge request. ")
         + f"A command on omarchy-rig cannot read a file of this machine: send text through stdin. "
-        f"To take in a newer base: `rig git fetch origin`, `git fetch origin`, `git merge origin/{base_branch}` (no rebase)."
+        f"To take in a newer base{pr_base}: `rig git fetch origin`, `git fetch origin`, `git merge origin/{base_branch}` (no rebase)."
     )
     if card:
         prompt += (
@@ -365,15 +369,17 @@ while [ "$#" -gt 0 ]; do
   if [ "$1" = -o ]; then opts+=(-o "$2"); else to=$2; fi
   shift 2
 done
-case "$to" in {shlex.quote(base_branch)}|main|master|HEAD|refs/*|-*|*[!A-Za-z0-9._/-]*) echo "publish: refused: $to is no work branch" >&2; exit 2 ;; esac
+case "$to" in {q_no_target}|HEAD|refs/*|-*|*[!A-Za-z0-9._/-]*) echo "publish: refused: $to is no work branch" >&2; exit 2 ;; esac
 {no_token.replace('NAME', 'publish')}
 git push origin {q_push_ref}
 exec "$(dirname "$0")/rig" bash -c 'set -euo pipefail
-branch=$1; to=$2; shift 2
+branch=$1; to=$2; base=$3; shift 3
+default=$(git ls-remote --symref origin HEAD | sed -n "s|^ref: refs/heads/\\([^[:space:]]*\\)[[:space:]]*HEAD\\$|\\1|p")
+if [ "$to" = "${{default:-$base}}" ]; then echo "publish: refused: $to is no work branch (default branch of origin: ${{default:-not known}})" >&2; exit 2; fi
 t=$(mktemp -d /tmp/mc-mac-publish.XXXXXX)
 trap "rm -rf \"$t\"; git worktree prune" EXIT
 git worktree add -q --detach "$t" "refs/heads/$branch"
-git -C "$t" push "$@" origin "refs/heads/$branch:refs/heads/$to"' _ {q_rig_branch} "$to" "${{opts[@]}}"
+git -C "$t" push "$@" origin "refs/heads/$branch:refs/heads/$to"' _ {q_rig_branch} "$to" {shlex.quote(base_branch)} "${{opts[@]}}"
 PUBLISH_SHIM
 cat > "$BIN_DIR/land" <<'LAND_SHIM'
 #!/usr/bin/env bash
@@ -632,6 +638,18 @@ def _git(repo: str, *args: str, timeout: int = 120) -> str:
     return p.stdout.strip() if p.returncode == 0 else ""
 
 
+def own_base(branch: str, base: str) -> bool:
+    """The job goes on with its own work branch as the base. Only names that jobs give to their branches: a branch such as
+    `deploy` can be a production branch without protection."""
+    return base == branch and branch.startswith(("ws/", "mc-boat/"))
+
+
+def origin_default(repo: str) -> str:
+    """The default branch of the repo's origin, asked there (a saved origin/HEAD can be old); "" when it gives no answer."""
+    m = re.search(r"^ref: refs/heads/(\S+)\tHEAD$", _git(repo, "ls-remote", "--symref", "origin", "HEAD"), re.M)
+    return m.group(1) if m else ""
+
+
 def _worktrees(repo: str) -> dict[str, str]:
     """{branch: folder} of the branches that a folder of the rig repo has checked out."""
     out, folder = {}, ""
@@ -860,7 +878,7 @@ def move_to_rig(args: argparse.Namespace, facts: dict, reasons: list[str], ref: 
     task = _resume_task(args, ref, kept, why) if ref or kept or args.unsent else args.task
     cmd = [sys.executable, MC_SPAWN_BIN, "--label", args.label, "--cwd", args.folder, "--task", task,
            "--mac-overflow", "off", *(["--isolate", args.isolate] if args.isolate else [])]
-    origin = f"origin/{(args.base or 'main').removeprefix('origin/')}"
+    origin = f"origin/{(args.asked_base or 'main').removeprefix('origin/')}"  # mc-spawn compares it with the base of this run
     if args.no_worktree:
         cmd += ["--no-worktree"]
     else:
@@ -995,9 +1013,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     rc, facts = 1, None
-    base_name = (args.base or "main").removeprefix("origin/")
+    args.asked_base = args.base
     model, ref, kept, start_ref = args.model, "", "", ""
-    resumed = "see the task and the card for the reason" if args.start else ""
     closed: set[str] = set()
     reasons: list[str] = []
     worked, scratch = False, ""
@@ -1006,6 +1023,16 @@ def main(argv: list[str] | None = None) -> int:
         origin = _git(args.rig_repo, "remote", "get-url", "origin")
         github = mc_boat.github_slug_from_remote(origin) or ""
         args.land = not scratch and (not origin or mc_mac.is_kb_repo(args.rig_repo))
+        base_name, own_note = (args.base or "main").removeprefix("origin/"), ""
+        if origin and own_base(args.branch, base_name):
+            own_note = (f"The branch {args.branch} can already have an open pull request. Then open no other one, use `publish` without -o, and "
+                        "find out which branch it goes into. To take in newer commits when it is not the branch in the `git merge` command below: `rig git fetch "
+                        "origin`, `git fetch origin refs/remotes/origin/<that branch>`, `git merge FETCH_HEAD`.")
+            default = origin_default(args.rig_repo)
+            if default not in ("", args.branch) and not args.land:  # `land` writes to the base
+                # Start from the own branch; take in and propose to the default branch, not to itself.
+                args.base, args.start, base_name = default, args.start or args.branch, default
+        resumed = "see the task and the card for the reason" if args.start else ""
         while True:
             work_dir = f"{MAC_TMP}/{_slug(args.card or args.label)}-{os.getpid()}-{int(time.time())}"
             start_ref, track_ref = prepare_start(args, ref or args.start)
@@ -1015,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_branch=base_name, start_ref=start_ref, track_ref=track_ref, github=github, card=args.card, stack=args.stack, model=model, nice_level=args.nice,
                 pane=args.pane, resumed=resumed, rig_branch=args.rig_branch, folder=args.folder, land=args.land, origin=bool(origin),
                 empty=bool(scratch), uncommitted=args.uncommitted, profile=args.isolate, full_history=args.land,
-                notes=" ".join(filter(None, (args.start_note, unsent and f"An earlier run changed rig files and did not send them. "
+                notes=" ".join(filter(None, (own_note, args.start_note, unsent and f"An earlier run changed rig files and did not send them. "
                                              f"They are below {', '.join(unsent)} on omarchy-rig, with their full paths."))),
             )
             before = _tips(args)

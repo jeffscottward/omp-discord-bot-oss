@@ -7902,7 +7902,7 @@
       "kit/bin"
     ],
     "moduleCount": 100,
-    "totalLines": 84231,
+    "totalLines": 84258,
     "edgeCount": 284,
     "topLevelEdgeCount": 209,
     "lazyEdgeCount": 75,
@@ -8034,12 +8034,12 @@
         "lines": 1137
       },
       {
-        "path": "scripts/mc_spawn_lanes.py",
-        "lines": 1106
+        "path": "scripts/mc-mac-worker",
+        "lines": 1113
       },
       {
-        "path": "scripts/mc-mac-worker",
-        "lines": 1086
+        "path": "scripts/mc_spawn_lanes.py",
+        "lines": 1106
       },
       {
         "path": "scripts/mc_boat_gitlab.py",

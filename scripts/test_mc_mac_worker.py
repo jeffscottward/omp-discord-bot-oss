@@ -740,6 +740,90 @@ class MacWorkerStops(unittest.TestCase):
         self.assertEqual(subprocess.run(["git", "-C", up, "log", "-1", "--format=%s", "fix-1"], capture_output=True, text=True).stdout,
                          "feat: first part\n")
 
+    def own_base(self, default="main"):
+        """An open pull request: ws/job on origin has a commit that the default branch does not have."""
+        if default != "main":
+            self.git("branch", default)
+        up = self.upstream()
+        subprocess.run(["git", "-C", up, "symbolic-ref", "HEAD", f"refs/heads/{default}"], check=True)
+        self.git("branch", "ws/job", self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "first run").strip())
+        self.git("push", "-q", "origin", "ws/job", "main:other")
+        return up, lambda ref: subprocess.run(["git", "-C", up, "log", "--format=%s", ref], capture_output=True, text=True).stdout
+
+    def test_a_job_with_its_own_branch_as_base_updates_its_pull_request(self):
+        """Card mac-publish-own-base-refused: publish refused the branch of the open pull request."""
+        up, log = self.own_base("trunk")
+        newer = subprocess.run(["git", "-C", up, "commit-tree", "trunk^{tree}", "-p", "trunk", "-m", "newer default"], check=True,
+                               capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "-C", up, "update-ref", "refs/heads/trunk", newer], check=True)
+        got = self.job("git log -1 --format=%s", "git commit -q --allow-empty -m second; publish; echo rc=$?",
+                       *(f"publish --to {b}; echo rc=$?" for b in ("trunk", "main", "master", "HEAD", "refs/heads/ws/job")),
+                       "git merge-base --is-ancestor origin/trunk HEAD; echo old=$?; git merge -q --no-edit origin/trunk; git log --format=%s",
+                       "git fetch -q origin refs/remotes/origin/other && git merge-base --is-ancestor FETCH_HEAD HEAD; echo target=$?",
+                       extra=("--base", "origin/ws/job", "--start", "ws/job"))
+        self.assertTrue(got.startswith("first run\n"), got)
+        self.assertEqual((got.count("rc=0"), got.count("is no work branch"), got.count("rc=2")), (1, 5, 5), got)
+        self.assertEqual(log("ws/job"), "second\nfirst run\ninit\n")
+        self.assertEqual((log("trunk"), log("main")), ("newer default\ninit\n", "init\n"))
+        self.assertIn("old=1", got)
+        self.assertIn("target=0", got)
+        self.assertIn("newer default\n", got)
+        self.assertIn("merge_request.target=trunk", self.calls[0]["prompt"])
+        self.assertIn("git merge origin/trunk", self.calls[0]["prompt"])
+        self.assertIn("can already have an open pull request", self.calls[0]["prompt"])
+
+    def test_own_branch_as_base_that_only_origin_has(self):
+        _, log = self.own_base()
+        self.git("branch", "-D", "ws/job")
+        got = self.job("git log -1 --format=%s", "git commit -q --allow-empty -m second; publish", extra=("--base", "ws/job"))
+        self.assertTrue(got.startswith("first run\n"), got)
+        self.assertEqual(log("ws/job"), "second\nfirst run\ninit\n")
+
+    def test_publish_keeps_the_base_and_the_default_branch_refused(self):
+        up, log = self.own_base("trunk")
+        got = self.job("publish --to other", "publish --to trunk", commit=True, extra=("--base", "origin/other", "--branch", "ws/new"))
+        self.assertEqual(got.count("is no work branch"), 2, got)
+        self.assertNotIn("can already have an open pull request", self.calls[0]["prompt"])
+        own = ("--base", "ws/job", "--start", "ws/job")
+        for head, known in (("ws/job", "ws/job"), ("gone", "not known")):  # the work branch is the default branch, or can be it
+            subprocess.run(["git", "-C", up, "symbolic-ref", "HEAD", f"refs/heads/{head}"], check=True)
+            got = self.job("git commit -q --allow-empty -m more; publish", extra=own)
+            self.assertIn(f"refused: ws/job is no work branch (default branch of origin: {known})", got)
+        os.rename(up, up + "-away")
+        got = self.job("publish --to trunk; echo rc=$?", extra=own)
+        self.assertRegex(got, r"rc=[1-9]")
+        os.rename(up + "-away", up)
+        self.assertEqual((log("other"), log("trunk"), log("ws/job")), ("init\n", "init\n", "first run\ninit\n"))
+
+    def test_a_branch_that_no_job_made_stays_refused_as_its_own_base(self):
+        """`deploy` of example-org-os is the production branch, and GitHub does not protect it."""
+        up = self.upstream()
+        self.git("push", "-q", "origin", "main:deploy")
+        got = self.job("git commit -q --allow-empty -m x; publish", extra=("--branch", "deploy", "--base", "origin/deploy"))
+        self.assertIn("refused: deploy is no work branch", got)
+        self.assertEqual(subprocess.run(["git", "-C", up, "log", "--format=%s", "deploy"], capture_output=True, text=True).stdout, "init\n")
+
+    def test_publish_works_after_a_failed_look_at_the_start(self):
+        _, log = self.own_base()
+        with mock.patch.object(self.mw, "origin_default", return_value=""):
+            self.job("git commit -q --allow-empty -m second; publish", extra=("--base", "ws/job", "--start", "ws/job"))
+        self.assertEqual(log("ws/job"), "second\nfirst run\ninit\n")
+
+    def test_a_job_with_its_own_branch_as_base_moves_to_the_rig_with_that_base(self):
+        """mc-spawn goes on from the Mac branch only when the base is the one of the Mac run."""
+        self.own_base()
+        self.run_worker({"*": {"error": QUOTA}}, OPUS, "--base", "origin/ws/job", "--start", "ws/job")
+        self.assertEqual((self.arg("--base"), self.arg("--slug")), ("origin/ws/job", "job"))
+
+    def test_knowledge_base_job_with_its_own_branch_as_base(self):
+        os.rename(self.repo, self.p("knowledge-bases"))
+        self.repo = self.p("knowledge-bases")
+        _, log = self.own_base()
+        got = self.job("git commit -q --allow-empty -m second; publish; land", extra=("--base", "ws/job", "--start", "ws/job"))
+        self.assertIn("land: ws/job on the rig is now", got)
+        self.assertEqual(log("ws/job"), "second\nfirst run\ninit\n")
+        self.assertEqual(self.git("log", "-1", "--format=%s", "main"), "init\n")
+
     def test_knowledge_base_results_land_without_a_lost_update(self):
         os.rename(self.repo, self.p("knowledge-bases"))
         self.repo = self.p("knowledge-bases")
