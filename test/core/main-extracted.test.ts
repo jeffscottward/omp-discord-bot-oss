@@ -614,7 +614,13 @@ describe("src/main/card-actions.ts", () => {
     const retryDeps = {
       ownerId: "owner-1",
       sessionPrefix: "oc:",
-      retryJobs,
+      takeJob: async (id: string, run: (j: { msg: string; text: string; attachments: never[] }) => Promise<void>) => {
+        const job = retryJobs.get(id);
+        if (!job) return "gone" as const;
+        await run(job);
+        retryJobs.delete(id);
+        return "done" as const;
+      },
       onRetry: async (j: { text: string }) => {
         retried.push(j.text);
       },
@@ -627,7 +633,17 @@ describe("src/main/card-actions.ts", () => {
     const rOk = fakeButtonInteraction({ customId: "oc:retry:r1" });
     await handleRetryButton(rOk.i, retryDeps);
     expect(retried).toEqual(["hi"]);
+    expect(rOk.calls.update).toMatchObject([{ content: expect.stringContaining("⏳ Retrying…") }, { content: expect.stringContaining("🔁 Retrying…"), components: [] }]);
     expect(retryJobs.size).toBe(0);
+
+    retryJobs.set("r1", { msg: "m1", text: "hi", attachments: [] });
+    const rDown = fakeButtonInteraction({ customId: "oc:retry:r1", message: { content: "❌ Failed" } });
+    await expect(handleRetryButton(rDown.i, { ...retryDeps, onRetry: () => Promise.reject(new Error("down")) })).rejects.toThrow("down");
+    expect(rDown.calls.update.map(contentOf)).toEqual(["❌ Failed\n-# ⏳ Retrying…", "❌ Failed"]); // the button works again
+    expect(retryJobs.size).toBe(1);
+    const rEdit = fakeButtonInteraction({ customId: "oc:retry:r1", update: () => Promise.reject(new Error("503")) });
+    await handleRetryButton(rEdit.i, retryDeps); // the run started: a failed edit is no failed retry
+    expect(retried).toEqual(["hi", "hi"]);
 
     const rGone = fakeButtonInteraction({ customId: "oc:retry:r1" });
     await handleRetryButton(rGone.i, retryDeps);

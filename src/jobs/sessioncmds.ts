@@ -676,7 +676,7 @@ export class SessionCommands {
     if ([...this.loops.values()].some((l) => l.channelId === c.channelId)) throw new Error("A /loop already runs in this channel. Stop it first (/jobs).");
     const run: LoopRun = { id: ++this.loopSeq, channelId: c.channelId, prompt, count: Math.min(count, LOOP_MAX_TURNS), limitMs: Math.min(minutes, LOOP_MAX_MIN) * 60_000, started: Date.now(), done: 0, stopped: false };
     this.loops.set(run.id, run);
-    const stopRow = new ActionRowBuilder<ButtonBuilder>().addComponents(btn(`loop-stop:${run.id}`, "Stop loop", "🟥", ButtonStyle.Danger));
+    const stopRow = new ActionRowBuilder<ButtonBuilder>().addComponents(btn(`loop-stop:${run.id}-${run.started}`, "Stop loop", "🟥", ButtonStyle.Danger));
     await i.reply({ content: `🔁 /loop L${run.id}: up to ${run.count} turns, limit ${Math.round(run.limitMs / 60_000)} min.\n> ${prompt.slice(0, 200)}`, components: [stopRow] });
     const label = `/loop L${run.id} in ${channelMention(c.channelId, "a channel")} (max ${run.count} turns): ${prompt.slice(0, 80)}`;
     const hb = startHeartbeat(label, { limitMs: run.limitMs });
@@ -733,7 +733,12 @@ export class SessionCommands {
   private async button(i: ButtonInteraction): Promise<void> {
     const [action = "", arg = ""] = i.customId.slice(PREFIX.length).split(":");
     if (action === "jobs-refresh") return void (await i.update(this.jobsView()));
-    if (action === "loop-stop") return void (await i.update({ content: this.stopLoop(Number(arg)), components: [] }));
+    if (action === "loop-stop") {
+      // Loop numbers start at 1 again after a bot restart: an old button must not stop a new loop.
+      const [id, started] = arg.split("-").map(Number);
+      const mine = this.loops.get(id ?? NaN)?.started === started;
+      return void (await i.update({ content: mine ? this.stopLoop(id!) : "That loop already ended.", components: [] }));
+    }
     const c = this.ctx(i);
     guardWrite(c, action);
     switch (action) {

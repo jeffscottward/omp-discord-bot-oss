@@ -311,6 +311,20 @@ describe("src/sessioncmds.ts full slash, button, select, and modal coverage", ()
     expect(sc.stopLoop(999)).toContain("already ended");
   });
 
+  test("an old Stop loop button from before a bot restart does not stop a new loop with the same number", async () => {
+    const { sc, ctx } = setupCmds();
+    const run = { id: 1, channelId: ctx.channelId, prompt: "p", count: 5, limitMs: 60_000, started: 500, done: 0, stopped: false };
+    sc.loops.set(1, run);
+    for (const old of ["oc:loop-stop:1", "oc:loop-stop:1-400"]) {
+      const b = makeInteraction("btn", { customId: old });
+      await sc.handle(b.i);
+      expect(JSON.stringify(b.log.update)).toContain("already ended");
+    }
+    expect(run.stopped).toBe(false);
+    await sc.handle(makeInteraction("btn", { customId: "oc:loop-stop:1-500" }).i);
+    expect(run.stopped).toBe(true);
+  });
+
   test("/btw sends a Mermaid answer as a picture (card discord-mermaid-always-image)", async () => {
     const { sc } = setupCmds();
     const m = makeInteraction("cmd", { commandName: "btw", strings: { question: "draw a diagram" } });

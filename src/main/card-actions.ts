@@ -146,6 +146,33 @@ export async function handleCardDestroyButton(i: ButtonInteraction, deps: CardDe
   }
 }
 
+/**
+ * A button that runs its saved entry one time (SavedMap.take). The message shows at once that the tap counts; the buttons
+ * go when the work was handed over. False: the entry is gone.
+ */
+export async function runTaken<V>(
+  i: Pick<ButtonInteraction, "update" | "reply"> & { message: { content: string } },
+  take: (work: (v: V) => Promise<void>) => Promise<"done" | "busy" | "gone">,
+  text: { doing: string; done: string },
+  work: (v: V) => Promise<void>,
+): Promise<boolean> {
+  const before = i.message.content;
+  // Only texts: a failed edit does not change what ran, and src/ask/tapguard.ts has logged it.
+  const show = (body: { content: string; components?: [] }) => i.update({ ...body, content: body.content.slice(0, 2000) }).catch(() => {});
+  const r = await take(async (v) => {
+    await show({ content: text.doing });
+    try {
+      await work(v);
+    } catch (e) {
+      await show({ content: before });
+      throw e;
+    }
+  });
+  if (r === "busy") await i.reply({ content: "⏳ Your first tap is still being handled.", flags: MessageFlags.Ephemeral });
+  if (r === "done") await show({ content: text.done, components: [] });
+  return r !== "gone";
+}
+
 export interface RetryJobEntry<TMsg, TAtt = unknown> {
   msg: TMsg;
   text: string;
@@ -158,7 +185,8 @@ export interface RetryJobEntry<TMsg, TAtt = unknown> {
 export interface RetryButtonDeps<TMsg, TAtt = unknown> {
   ownerId: string;
   sessionPrefix: string;
-  retryJobs: Map<string, RetryJobEntry<TMsg, TAtt>>;
+  /** Run the entry one time; it leaves after the run was handed over (SavedMap.take). */
+  takeJob: (id: string, run: (job: RetryJobEntry<TMsg, TAtt>) => Promise<void>) => Promise<"done" | "busy" | "gone">;
   onRetry: (job: RetryJobEntry<TMsg, TAtt>) => Promise<void>;
 }
 
@@ -171,20 +199,16 @@ export async function handleRetryButton<TMsg, TAtt = unknown>(
     return;
   }
   const id = i.customId.slice(`${deps.sessionPrefix}retry:`.length);
-  const job = deps.retryJobs.get(id);
-  if (!job) {
+  const text = { doing: `${i.message.content}\n-# ⏳ Retrying…`, done: `${i.message.content}\n-# 🔁 Retrying…` };
+  if (!(await runTaken<RetryJobEntry<TMsg, TAtt>>(i, (work) => deps.takeJob(id, work), text, deps.onRetry))) {
     await i.update({ components: [] }).catch(() => {});
     await i
       .followUp({
-        content: "This retry is no longer available (it already ran, or the bot restarted). Send the message again if needed.",
+        content: "This retry is no longer available (it already ran, its message is gone, or it is older than 7 days). Send the message again if needed.",
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
-    return;
   }
-  deps.retryJobs.delete(id);
-  await i.update({ content: `${i.message.content}\n-# 🔁 Retrying…`.slice(0, 2000), components: [] });
-  await deps.onRetry(job);
 }
 
 export interface StopButtonDeps {

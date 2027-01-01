@@ -218,7 +218,7 @@ test("main.ts saves the run's id, cards and pane, and every path to a second mes
   expect(count("cards: setCards(")).toBe(3); // answer turn, auto-decided turn, late taps
   expect(count("cards: card ? [card] : []")).toBe(1); // ↩️ Reverse
   expect(count("cards: [...setCards(c), ...cancelCardIds], noMarkQueued: true")).toBe(1); // 🚫 Cancel note
-  expect(count("text: d.text, turn: d.job.turn")).toBe(1); // ▶️ Resume
+  expect(count("text: d.text, turn: job.turn")).toBe(1); // ▶️ Resume
   expect(count("...(waiting ? { turn: waiting, retryOf: asOwner?.retryOf } : {})")).toBe(1); // waits for a busy job pane
   expect(count("live: true, turn: it.turn, retryOf: it.retryOf")).toBe(1); // that pane ended
   expect(count("restored: true, turn: job.turn, retryOf: job.retryOf")).toBe(2); // automatic retry, 🔁 Force retry

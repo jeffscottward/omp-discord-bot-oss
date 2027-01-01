@@ -175,10 +175,11 @@ async function main() {
     if (panesOut.exitCode !== 0) throw new Error("herdr pane list failed: no pane state, no dead controls");
     const panes = new Set([...panesOut.stdout.toString().matchAll(/"pane_id":"([^"]+)"/g)].map((x) => x[1]!));
     if (!panes.size) throw new Error("herdr listed no panes: dead-control check stopped (fail closed)");
-    // A job-route menu lives in bot memory only: one posted before the bot's last start is dead.
+    // A job-route menu from before the bot's last start is live only while its data is saved (src/jobs/jobroutemenu.ts).
+    const routes = existsSync(join(STATE_DIR, "jobroutes.json")) ? Object.keys(JSON.parse(readFileSync(join(STATE_DIR, "jobroutes.json"), "utf8"))) : [];
     const started = Date.parse(Bun.spawnSync(["systemctl", "--user", "show", "omp-discord-bot", "-p", "ActiveEnterTimestamp", "--value"]).stdout.toString().trim());
     deadControl = (id, at, text) => {
-      if (id.startsWith("jobroute:")) return Number.isFinite(started) && at < started;
+      if (id.startsWith("jobroute:")) return Number.isFinite(started) && at < started && !routes.includes(id.split(":")[1] ?? "");
       const [k, a, b] = id.split(":");
       if (k === "stop") return !!a && /^\d+$/.test(a) && !live.has(a);
       if (k === "ps" && a === "rig" && !!b && !panes.has(id.slice("ps:rig:".length))) return true;

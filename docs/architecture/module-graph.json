@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 249,
-  "edgeCount": 751,
+  "moduleCount": 253,
+  "edgeCount": 761,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9294
+      "lines": 9290
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -62,7 +62,7 @@
     },
     {
       "path": "src/jobs/sessioncmds.ts",
-      "lines": 903
+      "lines": 908
     },
     {
       "path": "src/core/redact.ts",
@@ -212,15 +212,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10800
+      "lines": 10796
     },
     "src/ask": {
-      "modules": 27,
-      "lines": 8678
+      "modules": 29,
+      "lines": 9019
     },
     "src/board": {
-      "modules": 27,
-      "lines": 10374
+      "modules": 28,
+      "lines": 10520
     },
     "src/channels": {
       "modules": 13,
@@ -235,8 +235,8 @@
       "lines": 5891
     },
     "src/jobs": {
-      "modules": 25,
-      "lines": 8033
+      "modules": 26,
+      "lines": 8166
     },
     "src/machines": {
       "modules": 9,
@@ -244,7 +244,7 @@
     },
     "src/main": {
       "modules": 13,
-      "lines": 3104
+      "lines": 3128
     },
     "src/mirror": {
       "modules": 12,
@@ -316,7 +316,7 @@
     },
     {
       "path": "src/router/router.ts",
-      "fanIn": 17,
+      "fanIn": 18,
       "fanOut": 5,
       "lines": 917
     },
@@ -380,7 +380,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9294
+      "lines": 9290
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -828,7 +828,8 @@
         "src/ask/reask.ts"
       ],
       "importedBy": [
-        "src/main.ts"
+        "src/ask/taps.ts",
+        "src/jobs/jobroutemenu.ts"
       ]
     },
     {
@@ -853,6 +854,28 @@
       ],
       "importedBy": [
         "src/ask/denybutton.ts",
+        "src/ask/taps.ts"
+      ]
+    },
+    {
+      "path": "src/ask/tapguard.ts",
+      "cluster": "src/ask",
+      "lines": 337,
+      "imports": [],
+      "importedBy": [
+        "src/ask/taps.ts"
+      ]
+    },
+    {
+      "path": "src/ask/taps.ts",
+      "cluster": "src/ask",
+      "lines": 4,
+      "imports": [
+        "src/ask/stalebutton.ts",
+        "src/ask/tapfailed.ts",
+        "src/ask/tapguard.ts"
+      ],
+      "importedBy": [
         "src/main.ts"
       ]
     },
@@ -1222,8 +1245,9 @@
     {
       "path": "src/board/queuestate.ts",
       "cluster": "src/board",
-      "lines": 288,
+      "lines": 290,
       "imports": [
+        "src/board/savedmap.ts",
         "src/jobs/jobstate.ts"
       ],
       "importedBy": [
@@ -1259,6 +1283,19 @@
         "src/main.ts",
         "src/main/board-helpers.ts",
         "src/mirror/statusreply.ts"
+      ]
+    },
+    {
+      "path": "src/board/savedmap.ts",
+      "cluster": "src/board",
+      "lines": 144,
+      "imports": [
+        "src/core/effect-runtime.ts",
+        "src/jobs/ompsession.ts"
+      ],
+      "importedBy": [
+        "src/board/queuestate.ts",
+        "src/jobs/jobroutemenu.ts"
       ]
     },
     {
@@ -1531,6 +1568,7 @@
       "importedBy": [
         "src/ask/ask.ts",
         "src/ask/decider-repeat.ts",
+        "src/board/savedmap.ts",
         "src/format/outbound.ts",
         "src/jobs/jobqueue.ts",
         "src/mirror/mirror.ts",
@@ -2090,6 +2128,7 @@
         "src/security/redact.ts"
       ],
       "importedBy": [
+        "src/jobs/jobroutemenu.ts",
         "src/main.ts"
       ]
     },
@@ -2109,6 +2148,20 @@
       "importedBy": [
         "src/main.ts",
         "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/jobroutemenu.ts",
+      "cluster": "src/jobs",
+      "lines": 128,
+      "imports": [
+        "src/ask/stalebutton.ts",
+        "src/board/savedmap.ts",
+        "src/jobs/jobmatch.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
       ]
     },
     {
@@ -2175,6 +2228,7 @@
         "src/providers/shortage.ts"
       ],
       "importedBy": [
+        "src/board/savedmap.ts",
         "src/config.ts",
         "src/jobs/omp.ts",
         "src/jobs/sessioncmds.ts"
@@ -2270,7 +2324,7 @@
     {
       "path": "src/jobs/sessioncmds.ts",
       "cluster": "src/jobs",
-      "lines": 903,
+      "lines": 908,
       "imports": [
         "src/format/answermedia.ts",
         "src/format/mention.ts",
@@ -2420,7 +2474,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9294,
+      "lines": 9290,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2435,8 +2489,7 @@
         "src/ask/denybutton.ts",
         "src/ask/onemenu.ts",
         "src/ask/reask.ts",
-        "src/ask/stalebutton.ts",
-        "src/ask/tapfailed.ts",
+        "src/ask/taps.ts",
         "src/ask/textanswer.ts",
         "src/board/autogrind.ts",
         "src/board/channelguide.ts",
@@ -2490,6 +2543,7 @@
         "src/jobs/jobinspect.ts",
         "src/jobs/jobmatch.ts",
         "src/jobs/jobqueue.ts",
+        "src/jobs/jobroutemenu.ts",
         "src/jobs/jobstate.ts",
         "src/jobs/localomp.ts",
         "src/jobs/omp.ts",
@@ -2609,7 +2663,7 @@
     {
       "path": "src/main/card-actions.ts",
       "cluster": "src/main",
-      "lines": 217,
+      "lines": 241,
       "imports": [
         "src/board/queuestate.ts",
         "src/security/shortcut.ts"
@@ -3560,6 +3614,7 @@
         "src/channels/mcclean.ts",
         "src/config.ts",
         "src/jobs/jobmatch.ts",
+        "src/jobs/jobroutemenu.ts",
         "src/main.ts",
         "src/main/turn-meta.ts",
         "src/mirror/mirror-overflow.ts",
@@ -4491,6 +4546,21 @@
       "typeOnly": true
     },
     {
+      "from": "src/ask/taps.ts",
+      "to": "src/ask/stalebutton.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/taps.ts",
+      "to": "src/ask/tapfailed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/taps.ts",
+      "to": "src/ask/tapguard.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/ask/textanswer.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": false
@@ -4947,6 +5017,11 @@
     },
     {
       "from": "src/board/queuestate.ts",
+      "to": "src/board/savedmap.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queuestate.ts",
       "to": "src/jobs/jobstate.ts",
       "typeOnly": true
     },
@@ -4963,6 +5038,16 @@
     {
       "from": "src/board/runningcollapse.ts",
       "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/savedmap.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/savedmap.ts",
+      "to": "src/jobs/ompsession.ts",
       "typeOnly": false
     },
     {
@@ -5596,6 +5681,26 @@
       "typeOnly": false
     },
     {
+      "from": "src/jobs/jobroutemenu.ts",
+      "to": "src/ask/stalebutton.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobroutemenu.ts",
+      "to": "src/board/savedmap.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobroutemenu.ts",
+      "to": "src/jobs/jobmatch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobroutemenu.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": true
+    },
+    {
       "from": "src/jobs/jobstate.ts",
       "to": "src/providers/ratelimit.ts",
       "typeOnly": false
@@ -5862,12 +5967,7 @@
     },
     {
       "from": "src/main.ts",
-      "to": "src/ask/stalebutton.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/ask/tapfailed.ts",
+      "to": "src/ask/taps.ts",
       "typeOnly": false
     },
     {
@@ -6133,6 +6233,11 @@
     {
       "from": "src/main.ts",
       "to": "src/jobs/jobqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/jobroutemenu.ts",
       "typeOnly": false
     },
     {

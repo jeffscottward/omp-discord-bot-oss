@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 249
-- **Internal dependency edges:** 751
+- **Source modules:** 253
+- **Internal dependency edges:** 761
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 51
 
@@ -13,15 +13,15 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10800 |
-| `src/ask` | 27 | 8678 |
-| `src/board` | 27 | 10374 |
+| `src` | 5 | 10796 |
+| `src/ask` | 29 | 9019 |
+| `src/board` | 28 | 10520 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
 | `src/format` | 21 | 5891 |
-| `src/jobs` | 25 | 8033 |
+| `src/jobs` | 26 | 8166 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 13 | 3104 |
+| `src/main` | 13 | 3128 |
 | `src/mirror` | 12 | 3663 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
@@ -45,7 +45,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/turbo-log.ts` | 21 | 2 | 825 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
-| `src/router/router.ts` | 17 | 5 | 917 |
+| `src/router/router.ts` | 18 | 5 | 917 |
 | `src/board/needsyou.ts` | 13 | 9 | 1032 |
 | `src/core/redact.ts` | 13 | 1 | 872 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 317 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9294 |
+| `src/main.ts` | 149 | 0 | 9290 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1876 |
 | `src/http.ts` | 16 | 3 | 765 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9294 |
+| `src/main.ts` | 9290 |
 | `src/mirror/mirror.ts` | 1876 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
@@ -94,7 +94,7 @@ None (0 strongly connected components of size > 1).
 | `src/router/fastroute.ts` | 932 |
 | `src/router/router.ts` | 917 |
 | `src/board/queued.ts` | 912 |
-| `src/jobs/sessioncmds.ts` | 903 |
+| `src/jobs/sessioncmds.ts` | 908 |
 | `src/core/redact.ts` | 872 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 869 |

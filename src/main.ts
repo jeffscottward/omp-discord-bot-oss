@@ -1,6 +1,6 @@
 import { boardDelete, guardRest, handleAutoDeleteAppMessage, ownerDelete, sweepGuildAutoDeleteAppMessages } from "./channels/mcguard.ts";
 import { reportImageFiles } from "./format/reportimages.ts";
-import { ackStored, AnswerTurns, showStored, tapFailed } from "./ask/tapfailed.ts";
+import { ackFirst, ackStored, AnswerTurns, clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds, LoopHold, showStored, tapFailed } from "./ask/taps.ts";
 import { speakInPlace } from "./voice/speakedit.ts";
 import { onHook } from "./board/fileclaims.ts";
 import { ownerNtfy } from "./ops/ownerntfy.ts";
@@ -49,6 +49,7 @@ import {
   type Channel,
   type MessageReaction,
   type PartialMessageReaction,
+  type RepliableInteraction,
   type StringSelectMenuInteraction,
   type TextChannel,
 } from "discord.js";
@@ -63,7 +64,6 @@ import { activeButtonRuns } from "../gate/run.ts";
 import { listPosted, readReceipt } from "../gate/queue.ts";
 import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, readJanitorState, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
 import { addStackJobs, readStackJobs, StackJobWatch, type StackJobRecord } from "./main/stackjob-watch.ts";
-import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
 import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
 import { AAR_PREFIX, AarProposalQueue, DAILY_AAR_POST_RE, type AarChannel } from "./ops/aar-queue.ts";
 import { FeedStore } from "./pfeed/store.ts";
@@ -107,7 +107,8 @@ import { botAsked, cachedKey, CALL_SYSTEM, decideRoute, DEFAULT_ACK, extractThin
 import { WarmLight } from "./router/warmlight.ts";
 import { canRouteChiefMessage, collectAskRouteRefs, ensureStackMemory, chiefNoWorkPreamble, forcedStack, GENERAL, jevJudge, privateText, routerConfig, shouldKeepReplyInChief, stackMemoryFile, stackPreamble, stripHoldNote, stripSyntheticAskHeader, type AskRouteMeta, type RouteDecision, type StackDef } from "./router/router.ts";
 import { autoRotateThreshold, isContinuationText, planSessionRotation, recordSessionRotation } from "./jobs/sessionrotate.ts";
-import { jevJobJudge, JOBROUTE_PREFIX, jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type JobMatch, type OpenJob } from "./jobs/jobmatch.ts";
+import { jevJobJudge, JOBROUTE_PREFIX, matchExactCardJob, matchJob, openJobs, type JobMatch, type OpenJob } from "./jobs/jobmatch.ts";
+import { JobRouteMenus } from "./jobs/jobroutemenu.ts";
 import { pageButtons, readCards } from "./board/masterqueue.ts";
 import { MenuGeneration, renderStackSubQueue, STACK_SUBQUEUE_INSPECT_SELECT_PREFIX, STACK_SUBQUEUE_STOP_SELECT_PREFIX, type StackJobLive, type StackSubQueueControls } from "./board/stackqueue.ts";
 import { formatJobInspect, JOB_INSPECT_PREFIX, jobInspectId, parseJobInspectId } from "./jobs/jobinspect.ts";
@@ -147,7 +148,7 @@ import { choicesFor, closedCard, PaneInjector, QR_MODAL_PREFIX, QR_PREFIX, redac
 import { redactKnownSecrets } from "./security/secrets.ts";
 import { MAX_CONTINUES, STALL_MS, type WatchAction } from "./jobs/stall.ts";
 import { JobQueue, jobPreview } from "./jobs/queue.ts";
-import { loadQueueState, restorePlan, saveQueueState, SavedQueue, takeMovedRun, TurnCards, type OwnerTurnState, type SavedJob } from "./board/queuestate.ts";
+import { loadQueueState, restorePlan, SavedMap, saveQueueState, SavedQueue, takeMovedRun, TurnCards, type OwnerTurnState, type SavedJob } from "./board/queuestate.ts";
 import { jobReaction } from "./jobs/jobstate.ts";
 import { redact } from "./security/redact.ts";
 import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, type SetContext, setApprovalIdCheck } from "./ask/decider.ts";
@@ -181,6 +182,7 @@ import {
   handleRetryButton as handleRetryButtonImpl,
   handleStopButton as handleStopButtonImpl,
   runMcDestroy as runMcDestroyImpl,
+  runTaken,
 } from "./main/card-actions.ts";
 import { createCardAskHandler } from "./main/card-ask.ts";
 import { cancelLinks, OwnerQuestions, relinkFolded } from "./main/owner-questions.ts";
@@ -3233,46 +3235,63 @@ function noteApiFallback(res: RunResult | undefined, label: string): void {
   });
 }
 
-const undoJobs = new Map<string, { msg: Message; startedAt: number; text: string; stopMsg?: Message; turn?: OwnerTurnState }>();
+/** Data of buttons that stays in Discord over a bot restart: saved in the state folder, its messages are fetched again. */
+function savedTap(file: string) {
+  return {
+    file: join(STATE_DIR, file),
+    log,
+    fetchMessage: async (channelId: string, messageId: string): Promise<Message | null> => {
+      try {
+        const ch = await client.channels.fetch(channelId);
+        return ch && "messages" in ch ? await ch.messages.fetch({ message: messageId, force: true }) : null;
+      } catch (e) {
+        if (goneOrRetry(e) === "gone") return null;
+        throw e;
+      }
+    },
+  };
+}
+type StoppedJob = { msg: Message; startedAt: number; text: string; stopMsg?: Message; turn?: OwnerTurnState };
+const undoJobs = new SavedMap<StoppedJob>(savedTap("undo-jobs.json"));
 
 async function handleUndoButton(i: ButtonInteraction): Promise<void> {
   if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) {
     await i.reply({ content: "Only the owner can undo.", flags: MessageFlags.Ephemeral });
     return;
   }
-  const u = undoJobs.get(i.customId.slice(UNDO_PREFIX.length));
-  if (!u) {
+  const text = { doing: "🛑 Stopped. ⏳ Undo starts…", done: "🛑 Stopped. 🔙 Undo requested." };
+  const found = await runTaken<StoppedJob>(i, (work) => undoJobs.take(i.customId.slice(UNDO_PREFIX.length), work), text, async (u) => {
+    const since = new Date(u.startedAt).toISOString();
+    const quoted = u.text.replace(/\s+/g, " ").slice(0, 300);
+    await handle(u.msg, {
+      authorId: i.user.id,
+      text: [
+        `[Undo button] The owner stopped your previous turn (started ${since}, request: "${quoted}") and wants everything it changed reverted.`,
+        "Restore files, git state (uncommitted edits and any commits made in that turn; never force-push), configs and services to how they were before that turn started.",
+        "Do not redo the original request. Leave changes from earlier turns alone. If something cannot be undone (sent messages, orders, external effects), say exactly what. Then report briefly what you reverted.",
+      ].join(" "),
+    });
+  });
+  if (!found) {
     await i.update({ components: [] }).catch(() => {});
-    await i.followUp({ content: "Nothing to undo for this one any more (the bot restarted).", flags: MessageFlags.Ephemeral }).catch(() => {});
+    await i.followUp({ content: "Nothing to undo for this one any more (already resumed or undone, its message is gone, or it is older than 7 days).", flags: MessageFlags.Ephemeral }).catch(() => {});
     return;
   }
-  undoJobs.delete(i.customId.slice(UNDO_PREFIX.length));
-  await i.update({ content: "🛑 Stopped. 🔙 Undo requested.", components: [] });
-  const since = new Date(u.startedAt).toISOString();
-  const quoted = u.text.replace(/\s+/g, " ").slice(0, 300);
-  await handle(u.msg, {
-    authorId: i.user.id,
-    text: [
-      `[Undo button] The owner stopped your previous turn (started ${since}, request: "${quoted}") and wants everything it changed reverted.`,
-      "Restore files, git state (uncommitted edits and any commits made in that turn; never force-push), configs and services to how they were before that turn started.",
-      "Do not redo the original request. Leave changes from earlier turns alone. If something cannot be undone (sent messages, orders, external effects), say exactly what. Then report briefly what you reverted.",
-    ].join(" "),
-  });
 }
 
 /** ▶️ Resume after Stop (owner 2026-10-30): continue the same session; the original prompt is not resent. */
 async function handleResumeButton(i: ButtonInteraction): Promise<void> {
+  await undoJobs.recall(i.customId.slice(RESUME_PREFIX.length));
   const d = resumeDecision(undoJobs, i.customId, i.user.id, OWNER_ID, i.message.author.id === client.user?.id);
   if (d.kind === "denied") return void (await i.reply({ content: "Only the owner can resume.", flags: MessageFlags.Ephemeral }));
   if (d.kind === "gone") {
     // Keep 🗑️ Remove: it is stateless and still works (review 2026-10-31).
     const rm = new ButtonBuilder().setCustomId(`${DUMP_PREFIX}${i.customId.slice(RESUME_PREFIX.length)}`).setLabel("Remove").setEmoji("🗑️").setStyle(ButtonStyle.Danger);
     await i.update({ components: [new ActionRowBuilder<ButtonBuilder>().addComponents(rm)] }).catch(() => {});
-    return void (await i.followUp({ content: "Cannot resume this one any more (already resumed or undone, or the bot restarted). Type \"continue\" in the channel.", flags: MessageFlags.Ephemeral }).catch(() => {}));
+    return void (await i.followUp({ content: "Cannot resume this one any more (already resumed or undone, its message is gone, or it is older than 7 days). Type \"continue\" in the channel.", flags: MessageFlags.Ephemeral }).catch(() => {}));
   }
-  undoJobs.delete(i.customId.slice(RESUME_PREFIX.length));
-  await i.update({ content: "🛑 Stopped. ▶️ Resumed.", components: [] });
-  await handle(d.job.msg, { authorId: i.user.id, text: d.text, turn: d.job.turn });
+  await runTaken<StoppedJob>(i, (work) => undoJobs.take(i.customId.slice(RESUME_PREFIX.length), work), { doing: "🛑 Stopped. ⏳ Resuming…", done: "🛑 Stopped. ▶️ Resumed." },
+    (job) => handle(job.msg, { authorId: i.user.id, text: d.text, turn: job.turn }));
 }
 
 /** 🗑️ Remove after Stop (owner request 2026-10-21): red "Remove" → green "Confirm?" → deletes the 🛑 Stopped reply and
@@ -3397,10 +3416,10 @@ const cancelRow = (id: number) =>
   );
 
 async function handleRetryButton(i: ButtonInteraction): Promise<void> {
-  return handleRetryButtonImpl(i, {
+  return handleRetryButtonImpl<Message, RetryJob["attachments"]>(i, {
     ownerId: OWNER_ID,
     sessionPrefix: SESSION_PREFIX,
-    retryJobs,
+    takeJob: (id, run) => retryJobs.take(id, run),
     onRetry: (job) => handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true, turn: job.turn, retryOf: job.retryOf }),
   });
 }
@@ -4313,13 +4332,13 @@ async function handleTurn(
   const replyRef = asOwner ? undefined : msg.reference?.messageId;
   const replyChannelId = asOwner ? undefined : msg.reference?.channelId; // card discord-quote-reply-context: fetch by id after a voice swap
   if (replyRef) {
-    void clearStoppedButtonsOnQuoteSteer({
+    void undoJobs.recallChannel(msg.channelId).catch((e: Error) => log(`stopped runs recall: ${e.message}`)).then(() => clearStoppedButtonsOnQuoteSteer({
       msg,
       ownerId: OWNER_ID,
       stoppedJobs: undoJobs,
       fetchMessage: (id) => ("messages" in msg.channel ? msg.channel.messages.fetch(id).catch(() => null) : Promise.resolve(null)),
       log,
-    });
+    }));
   }
   // Mirrored Herdr tab channels: never typed into the pane (see src/mirror.ts).
   // Owner 2026-10-30: a pane thread in 🧵 jobs (thread-only entry) is the pane's own channel, not a thread under it.
@@ -4987,7 +5006,7 @@ async function handleTurn(
         const row = stoppedRow(id);
         answer = (await msg.reply({ content: "🛑 Stopped. To steer, just type or dictate a correction. To go on, tap ▶️ Resume. To go back to before this message, tap 🔙 Undo. To clear this out, tap 🗑️ Remove.", components: [row], ...QUIET }).catch(() => null)) ?? undefined;
         if (answer) {
-          if (undoJobs.get(String(id)) === undoEntry) undoEntry.stopMsg = answer;
+          if (undoJobs.get(String(id)) === undoEntry) undoJobs.set(String(id), { ...undoEntry, stopMsg: answer });
           else void answer.edit({ components: [] }).catch(() => {});
         }
         void editBoard(target.id, `\n🛑 **Stopped:** ${maskedLabelText(preview)}`);
@@ -5199,6 +5218,7 @@ async function handleTurn(
       const rlChannel = rlId !== target.id ? await privateChannel(rlId) : null;
       answer = await sendText(rlChannel ?? target, rlChannel ? `${fText}\n-# Message: ${msg.url}` : fText, undefined, undefined, false, undefined, undefined, [], startedAt, mcRun);
       retryJob.failMsg = answer;
+      if (retryJobs.get(String(id)) === retryJob) retryJobs.set(String(id), retryJob);
       if (answer) await answer.edit({ components: [SessionCommands.retryRow(id, coolingUntil)] }).catch((e) => log(`retry button ${id}: ${(e as Error).message}`));
       else await target.send({ content: "🔁 Run it again?", components: [SessionCommands.retryRow(id, coolingUntil)], ...QUIET }).catch(() => {});
       if (autoMs) {
@@ -5207,11 +5227,11 @@ async function handleTurn(
         autoRetryIds.add(id); // owner 2026-11-09: a run that retries by itself is not a failed job on the board
         const failMsg = answer;
         setTimeout(() => {
-          const job = retryJobs.get(String(id));
-          if (!job) return; // the owner tapped 🔁 Force retry first
-          retryJobs.delete(String(id));
-          void failMsg?.edit({ content: runsAgainText(failMsg.content, `🔁 Retried automatically after the cool-down (attempt ${attempt}, see below).`), components: [] }).catch(() => {});
-          void handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true, turn: job.turn, retryOf: job.retryOf }).catch((e) => log(`auto-retry ${id}: ${(e as Error).message}`));
+          // take(): "gone" or "busy" when the owner tapped 🔁 Force retry first.
+          void retryJobs.take(String(id), async (job) => {
+            void failMsg?.edit({ content: runsAgainText(failMsg.content, `🔁 Retried automatically after the cool-down (attempt ${attempt}, see below).`), components: [] }).catch(() => {});
+            await handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true, turn: job.turn, retryOf: job.retryOf });
+          }).catch((e) => log(`auto-retry ${id}: ${(e as Error).message}`));
         }, autoMs);
       }
       } finally {
@@ -6804,7 +6824,7 @@ function mcAnswerPosted(targetId: string, replyTo: Message | undefined, ids: str
 /** Card fm-history-sweep-2: a bot system note in Chief (src/mcsystem.ts) is copied and deleted when due. */
 function mcTrackSystem(msg: Message, buttonsGone = false): void {
   if (!mcCleaner || msg.channelId !== CHIEF_CHANNEL_ID || msg.author.id !== client.user?.id || mcNoTrack.has(msg.id) || msg.createdTimestamp < MC_SINCE) return;
-  if ((!buttonsGone && msg.components.length && !inertButtons(buttonIds(msg.components.map((r) => r.toJSON())), false, (id) => id.startsWith("jobroute:") && !pendingJobRoutes.has(id.split(":")[1] ?? ""))) || msg.pinned || isAlert(msg.content) || !systemNoteKind(msg.content)) return;
+  if ((!buttonsGone && msg.components.length && !inertButtons(buttonIds(msg.components.map((r) => r.toJSON())), false, (id) => id.startsWith("jobroute:") && !jobRoutes.waits(id.split(":")[1] ?? ""))) || msg.pinned || isAlert(msg.content) || !systemNoteKind(msg.content)) return;
   if (mcCleaner.d.ledger.get(msg.id)) return;
   mcCleaner.track({ id: msg.id, kind: "system-note", channelId: msg.channelId, pairId: msg.id, dueAt: Date.now() + CONFIG.mcClean.quickAnswerMs });
 }
@@ -6893,6 +6913,7 @@ async function mcReroute(i: ButtonInteraction | StringSelectMenuInteraction): Pr
   let copyUrl = "";
   let noteIdForLog: string | undefined;
   let noteEdited = false;
+  await Promise.all([undoJobs, retryJobs].map((m) => m.recall(String(e.jobId)).catch((e: Error) => log(`mc-clean: reroute recall: ${e.message}`))));
   // Read again: a retry or ▶️ Resume that started while the copy was posted has a new job id.
   const jobId = mcCleaner.d.ledger.get(id)?.jobId ?? e.jobId;
   // Before cancelQueued(): a stopped, failed or waiting run goes on in the other stack, and only there.
@@ -7118,7 +7139,7 @@ async function routeChief(
       routerActor.send({ type: "RULE_NO_MATCH" });
       routerActor.send({ type: "FINANCIAL_PASS" });
       routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name });
-      const ok = await askJobRoute(msg, s, d, jm.job, body, attachments, asOwner, replyRef);
+      const ok = await jobRoutes.ask({ msg, author: speakerId(msg.id, msg.author.id, relayAuthors), s, d, job: jm.job, body, attachments, asOwner, replyRef, quote: routedQuotes.get(msg.id) });
       if (ok) {
         routerActor.send({ type: "DISPATCH_OK" });
         return true;
@@ -7300,63 +7321,28 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
   return true;
 }
 
-type PendingJobRoute = { msg: Message; s: StackDef; d: RouteDecision; job: OpenJob; body: string; attachments: { name: string; url: string }[]; asOwner: OwnerTurn; replyRef: string | undefined; at: number };
-const pendingJobRoutes = new Map<string, PendingJobRoute>();
-
-/**
- * Unsure: one menu under the owner's message (existing job / new job). A weak stack route (d.alternatives, card
- * router-misfile-unsure-match) shows why it picked this stack and adds one button per other evidenced stack.
- */
-async function askJobRoute(msg: Message, s: StackDef, d: RouteDecision, job: OpenJob, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn, replyRef: string | undefined): Promise<boolean> {
-  for (const [k, v] of pendingJobRoutes) if (Date.now() - v.at > 24 * 3600_000) pendingJobRoutes.delete(k);
-  // Discord customIds are at most 100 characters; the stack emoji goes into the label (a free-form catalog string
-  // that setEmoji could reject, which would drop the whole menu).
-  const alts = (d.alternatives ?? [])
-    .map((n) => stackRouter.stack(n))
-    .filter((x): x is StackDef => Boolean(x) && x!.name !== s.name && jobRouteId(msg.id, `stack:${x!.name}`).length <= 100);
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(jobRouteId(msg.id, "job")).setLabel(`Existing job: ${job.title}`.slice(0, 80)).setEmoji("📨").setStyle(alts.length ? ButtonStyle.Secondary : ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(jobRouteId(msg.id, "new")).setLabel(`New ${s.name} job`.slice(0, 80)).setEmoji("🆕").setStyle(ButtonStyle.Secondary),
-    ...alts.map((a) => new ButtonBuilder().setCustomId(jobRouteId(msg.id, `stack:${a.name}`)).setLabel(`${a.emoji} ${a.name} stack instead`.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
-  );
-  const why = alts.length ? ` (routed by ${d.detail}; also ${alts.map((a) => `${a.emoji} ${a.name}`).join(", ")})` : "";
-  const sent = await msg.reply({ content: `${s.emoji} ${s.name}${why}: is this a follow-up to \`${job.id}\` (${channelMention(job.channelId)}) or a new job?`, components: [row], ...NO_PINGS }).catch(() => null);
-  if (!sent) return false;
-  pendingJobRoutes.set(msg.id, { msg, s, d, job, body, attachments, asOwner, replyRef, at: Date.now() });
-  return true;
-}
-
-async function handleJobRouteButton(i: ButtonInteraction): Promise<void> {
-  if (!jobRouteClickAllowed(i.user.id, OWNER_ID, i.message.author.id, client.user?.id)) {
-    await i.reply({ content: "Only the owner can pick where this message goes.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  const pick = parseJobRouteId(i.customId);
-  const p = pick && pendingJobRoutes.get(pick.msgId);
-  if (!pick || !p) {
-    await clearStaleButtonTap(i, {
-      notice: "This menu expired (bot restart). Send the message again.",
-      line: "-# ⌛ Expired (bot restart).",
-    });
-    mcTrackSystem(i.message, true);
-    return;
-  }
-  pendingJobRoutes.delete(pick.msgId);
-  const alt = pick.pick === "stack" ? stackRouter.stack(pick.stack) : undefined;
-  const gone = pick.pick === "stack" && !alt ? ` (stack ${pick.stack} is gone: new ${p.s.name} job)` : "";
-  const chosen = pick.pick === "job" ? `existing job \`${p.job.id}\`` : alt ? `${alt.emoji} ${alt.name} stack` : `new job${gone}`;
-  await i.update({ content: `${i.message.content}\n\n✅ ${chosen}`.slice(0, 2000), components: [] });
-  mcTrackSystem(i.message, true); // the follow-up menu is answered: its buttons are gone
-  if (alt) {
-    // The owner's stack pick: a clear follow-up to an open job there still goes to that job; otherwise a new job.
-    const jm = await matchOpenJob(alt.name, stripHoldNote(p.body));
-    if (jm.kind === "match" && (await forwardToJob(p.msg, alt, jm.job, `owner pick ${alt.name}, ${jm.by}`, p.body, p.attachments, p.asOwner, p.replyRef))) return;
-    await forwardToStack(p.msg, alt, { stack: alt.name, by: "forced", confidence: 1, detail: "owner pick in the job menu" }, p.body, p.attachments, p.asOwner, p.replyRef);
-    return;
-  }
-  const ok = pick.pick === "job" && (await forwardToJob(p.msg, p.s, p.job, "owner pick", p.body, p.attachments, p.asOwner, p.replyRef));
-  if (!ok) await forwardToStack(p.msg, p.s, p.d, p.body, p.attachments, p.asOwner, p.replyRef);
-}
+/** Unsure: one menu under the owner's message (existing job / new job / another stack); saved on disk until it is answered. */
+const jobRoutes = new JobRouteMenus<NonNullable<OwnerTurn>>({
+  ...savedTap("jobroutes.json"),
+  ownerId: OWNER_ID,
+  botId: () => client.user?.id,
+  stack: (n) => stackRouter.stack(n),
+  mention: channelMention,
+  closed: (m) => mcTrackSystem(m, true),
+  route: async (p, to) => {
+    if (p.quote) routedQuotes.set(p.msg.id, p.quote);
+    relayAuthors.set(p.msg.id, p.author);
+    const forward = (s: StackDef, d: RouteDecision) => forwardToStack(p.msg, s, d, p.body, p.attachments, p.asOwner, p.replyRef);
+    const toJob = (s: StackDef, job: OpenJob, by: string) => forwardToJob(p.msg, s, job, by, p.body, p.attachments, p.asOwner, p.replyRef);
+    if (to && "stack" in to) {
+      // The owner's stack pick: a clear follow-up to an open job there still goes to that job; otherwise a new job.
+      const jm = await matchOpenJob(to.stack.name, stripHoldNote(p.body));
+      if (jm.kind === "match" && (await toJob(to.stack, jm.job, `owner pick ${to.stack.name}, ${jm.by}`))) return true;
+      return forward(to.stack, { stack: to.stack.name, by: "forced", confidence: 1, detail: "owner pick in the job menu" });
+    }
+    return (to && (await toJob(p.s, to.job, "owner pick"))) || forward(p.s, p.d);
+  },
+});
 client.once(Events.ClientReady, () => {
   ownerPrompts.flush();
   if (mcCleaner) {
@@ -8141,7 +8127,7 @@ const sessionCmds = new SessionCommands({
 });
 /** 🔁 Retry under a failed run: job id -> the message and text to run again. */
 type RetryJob = { msg: Message; text: string; attachments: { name: string; url: string }[]; turn: OwnerTurnState; retryOf: number; /** The reply that reports the failure. */ failMsg?: Message };
-const retryJobs = new Map<string, RetryJob>();
+const retryJobs = new SavedMap<RetryJob>(savedTap("retry-jobs.json"));
 /** UX item 7: owner messages that already had their one automatic retry. */
 const autoRetried = new RetryLedger();
 /** Bot job ids whose failure scheduled an automatic retry (not counted as failed on the Master queue). */
@@ -8471,7 +8457,14 @@ const modelsMenuController = createModelsMenuController({
   log,
 });
 const modelsMenu = (channelId: string) => modelsMenuController.buildMenu(channelId);
+const loopHold = new LoopHold();
+/** Buttons that answer with a text box: ✏️ Other, a pane reply, rename, a mail reply. Discord allows no acknowledgement before it. */
+const opensModal = (id: string) => /^(?:ask:.*:other|qr:[^:]*:r|oc:rename|pf1:reply:.*)$/.test(id);
+// Card bot-tap-no-response-0101: every tap goes through ackFirst(), so no handler can be too late to acknowledge.
 client.on(Events.InteractionCreate, (i) => {
+  if (i.isRepliable()) ackFirst(i, onTap, { log, ownerId: OWNER_ID, opensModal, loopHold: () => loopHold.longest() });
+});
+function onTap(i: RepliableInteraction): void {
   if (i.isChatInputCommand() && i.commandName === "handoff") {
     void handleHandoffCommand(i).catch((e) => log(`handoff error: ${(e as Error).message}`));
     return;
@@ -8589,7 +8582,7 @@ client.on(Events.InteractionCreate, (i) => {
     return;
   }
   if (i.isButton() && i.customId.startsWith(JOBROUTE_PREFIX)) {
-    handleJobRouteButton(i).catch((e) => void tapFailed(i, "jobroute-button", e, log));
+    jobRoutes.tap(i).catch((e) => void tapFailed(i, "jobroute-button", e, log));
     return;
   }
   if (i.isButton() && [DUMP_PREFIX, DUMP_OK_PREFIX, DUMP_NO_PREFIX].some((p) => i.customId.startsWith(p))) {
@@ -8691,13 +8684,16 @@ client.on(Events.InteractionCreate, (i) => {
     handleSpeakButton(i).catch((e) => void tapFailed(i, "speak-button", e, log));
     return;
   }
-  if (!i.isButton() || !SEND_BUTTON_IDS.includes(i.customId)) return;
+  if (!i.isButton() || !SEND_BUTTON_IDS.includes(i.customId)) {
+    log(`tap without a handler: ${i.isCommand() ? `/${i.commandName}` : i.customId}`);
+    return void i.reply({ content: "⌛ This button no longer does anything. Write what you need as a message.", flags: MessageFlags.Ephemeral });
+  }
   handleSendButton(i).catch((e) => {
     log(`chief-send error: ${(e as Error).message}`);
     const reply = { content: "Something went wrong. Nothing was sent.", flags: MessageFlags.Ephemeral } as const;
     void (i.deferred || i.replied ? i.editReply(reply.content) : i.reply(reply)).catch(() => {});
   });
-});
+}
 client.on(Events.ChannelDelete, (ch) => {
   void mirror
     .closeDeleted(ch.id)

@@ -10,6 +10,8 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { join } from "node:path";
 import type { JobState } from "../jobs/jobstate.ts";
 
+export { SavedMap } from "./savedmap.ts";
+
 export interface SavedJob {
   /** Job id before the restart (only for logs and order). */
   id: number;
