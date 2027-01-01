@@ -100,6 +100,7 @@ import mc_gates  # noqa: E402  one meaning for until/window/risk words (card fm-
 import mc_boat  # noqa: E402  boat.off auto-pause writer/clearer shared with mc-boat-worker (card boat-autoflag-extend)
 
 import mc_mac  # noqa: E402  Rig overflow to omarchy-mac over SSH (card fm-spawn-rig-default-mac-overflow)
+import mc_mac_watch  # noqa: E402  one alert when no job can start on omarchy-mac for hours (card mac-tmp-inode-block)
 
 import mc_decisions  # noqa: E402  whole_note: owner questions never end mid-sentence (card ask-question-truncation)
 
@@ -390,6 +391,17 @@ def kick_ci_fallback(dry_run):
         log(f"CI runner switch not started: {type(e).__name__}: {str(e)[:200]}")
 
 
+def watch_mac_lane(conf, dry_run):
+    """Card mac-tmp-inode-block: one alert when no job can start on omarchy-mac for hours, one line when they can again.
+    Only for the live state folder, as for the host steps."""
+    try:
+        if dry_run or os.path.realpath(STATE) != os.path.realpath(mc_host_steps.Host().state):
+            return
+        mc_mac_watch.step(lambda text: SP.post("omp-alerts", text)[0], log, SP._now_ms(), conf)
+    except Exception as e:  # noqa: BLE001
+        log(f"mac lane watch failed: {type(e).__name__}: {str(e)[:200]}")
+
+
 def run(args):
     conf = cfg()
     os.makedirs(STATE, exist_ok=True)
@@ -403,6 +415,7 @@ def run(args):
     rows = confirm_started(ledger())
     kick_host_steps([], args.dry_run)  # the owner's "Undo it" and the rest of a killed run do not wait for a pause to end
     kick_ci_fallback(args.dry_run)  # also while autogrind is off: a pause of the agents is no pause of the CI
+    watch_mac_lane(conf, args.dry_run)
     if os.path.exists(OFF_FLAG):
         why = open(OFF_FLAG, encoding="utf-8", errors="replace").read().strip()[:200]
         write_status(False, rows, [], f"off: {why or 'kill switch'}")

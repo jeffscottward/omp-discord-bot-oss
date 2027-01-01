@@ -2,7 +2,11 @@
 """Mac first, then Boat, then rig (card mac-lane-first). mc-spawn runs for real in a scratch state folder with a fake
 herdr, mc and ssh; git may use no network protocol, so the GitHub origin only has its saved refs. No network, no real card, no real pane."""
 
+import contextlib
 import http.server
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,12 +15,14 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import mc_mac  # noqa: E402
+import mc_mac_watch  # noqa: E402
 
 FAKE_HERDR = """#!/bin/bash
 echo "herdr $*" >> "$T/calls.log"
@@ -876,6 +882,157 @@ class Rules(unittest.TestCase):
         self.assertEqual(mc_mac.earlier_branch([rig, mac, {"card": "d"}], "c", os.devnull), "b")
         self.assertIsNone(mc_mac.earlier_branch([mac, rig], "c", os.devnull))
         self.assertIsNone(mc_mac.earlier_branch([mac], None))
+
+
+def load_autogrind():
+    loader = importlib.machinery.SourceFileLoader("mc_autogrind_mf", os.path.join(HERE, "mc-autogrind"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+class LaneWatch(unittest.TestCase):
+    """Card mac-tmp-inode-block: no job started on the Mac for a day, and only a log said why."""
+    H = 3600_000
+    T0 = 10**12
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.td = tmp.name
+        self.answer, self.posts, self.logs, self.sent, self.probes = None, [], [], True, 0
+        for name, val in (("MAC_HEALTH_STATE", self.p("mac-health.json")), ("MAC_LEDGER", self.p("mac-jobs.jsonl")),
+                          ("MAC_OFF_FLAG", self.p("mac-overflow.off")), ("SYSTEMD_RUN", "/bin/false"), ("_ssh_probe_mac", self.probe)):
+            patch = mock.patch.object(mc_mac, name, val)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.dict(os.environ, MC_MAC_HOST="mac1")
+        patch.start()
+        self.addCleanup(patch.stop)
+        for name in ("MC_MAC_OVERFLOW", "MC_MAC_MAX_JOBS"):
+            os.environ.pop(name, None)
+
+    def p(self, name):
+        return os.path.join(self.td, name)
+
+    def probe(self, *_):
+        self.probes += 1
+        if self.answer is None:
+            return False, "ssh mac1 timed out after 5s"
+        space = f"tmp-kb={10**9}\nmem-kb={10**9}\ntmp-files={self.answer}\n"
+        why = mc_mac._space_problem(space)
+        return not why, why or "ready", space
+
+    def job_asks(self, hours):
+        mc_mac.check_mac_reachable(now_ms=self.T0 + int(hours * self.H))
+
+    def at(self, hours, conf=None):
+        """One run of mc-autogrind -> what it posted."""
+        n = len(self.posts)
+        mc_mac_watch.step(lambda text: bool(self.posts.append(text)) or self.sent, self.logs.append, self.T0 + round(hours * self.H), conf)
+        return self.posts[n:]
+
+    def during(self, start, end):
+        """A run each 10 minutes -> [(hour, post)]."""
+        return [(round(n / 6, 1), post) for n in range(round(start * 6), round(end * 6) + 1) for post in self.at(n / 6)]
+
+    def test_one_alert_and_one_recovery(self):
+        for answer, want in ((199_662, "room for 199,662 more files (minimum 200,000)"), (None, "timed out")):
+            with self.subTest(want):
+                self.T0 += 100 * self.H
+                self.answer = answer
+                self.job_asks(0)
+                (hour, post), = self.during(0.1, 30)
+                self.assertEqual(hour, 4)
+                self.assertIn("No job could start on mac1 since ", post)
+                self.assertIn("(4 h)", post)
+                self.assertIn(want, post)
+                self.assertNotIn("sweep of killed jobs", post)
+                self.assertEqual("journalctl" in post, answer is not None, "the sweep has no part in a Mac that does not answer")
+                self.assertEqual(self.at(35), [], "once per incident, also when the rig was off meanwhile")
+                self.answer = 629_501
+                post, = self.at(36)
+                self.assertIn("✅ Jobs can start on mac1 again", post)
+                self.assertIn(want, post)
+                self.assertEqual(self.during(36.1, 45), [])
+
+    def test_a_lane_that_works_asks_nobody(self):
+        self.assertEqual(self.at(0), [])
+        self.answer = 629_501
+        self.job_asks(1)
+        self.at(9)
+        self.assertEqual(self.probes, 1)
+
+    def test_short_trouble_and_a_busy_mac_are_no_incident(self):
+        self.job_asks(0)
+        self.assertEqual(self.during(0.1, 3), [])
+        self.answer = 629_501
+        self.at(3.1)
+        self.answer = None
+        self.job_asks(3.2)
+        self.assertEqual(self.during(3.3, 7), [], "the count began again")
+        # jobs start one after the other, and each look of the watch finds the Mac full
+        with open(self.p("mac-jobs.jsonl"), "w", encoding="utf-8") as f:
+            f.write('{"event": "started", "tsMs": "x"}\n' + json.dumps({"event": "started", "tsMs": self.T0 + 7 * self.H}) + "\n")
+        (hour, _), = self.during(7.1, 20)
+        self.assertAlmostEqual(hour, 11.2, delta=0.2)
+
+    def test_time_without_a_look_does_not_count(self):
+        """The kill switch, a pause of the models, a rig that was off: one failed answer after it is no outage of a day."""
+        self.job_asks(0)
+        self.assertEqual(self.during(0.1, 1) + self.at(24) + self.at(24.1), [])
+        (hour, _), = self.during(24.2, 30)
+        self.assertEqual(hour, 28)
+        self.T0 += 100 * self.H
+        os.remove(self.p("mac-lane.json"))
+        self.job_asks(0)  # an old "no" that no run of the watch saw
+        self.assertEqual(self.at(24) + self.at(24.1), [])
+
+    def test_lost_post_is_sent_again(self):
+        self.job_asks(0)
+        self.assertEqual(self.during(0.1, 3.9), [])
+        self.sent = False
+        self.assertEqual(len(self.during(4, 5)), 7, "the bot is down for an hour")
+        self.sent = True
+        self.assertEqual(len(self.during(5.1, 8)), 1)
+        self.answer, self.sent = 629_501, False
+        self.assertEqual(len(self.at(8.1)), 1)
+        self.sent = True
+        self.assertEqual(len(self.at(8.2)), 1)
+        self.assertEqual(self.at(8.3), [])
+
+    def test_no_post_without_a_saved_state(self):
+        self.job_asks(0)
+        self.during(0.1, 3.9)
+        with mock.patch.object(mc_mac, "_write_health_cache", lambda *_: None):
+            self.assertEqual(self.at(4) + self.at(4.1), [])
+        self.assertIn("cannot be written", self.logs[-1])
+
+    def test_switched_off_is_no_incident(self):
+        self.job_asks(0)
+        self.at(0.1)
+        n = self.probes
+        self.assertEqual(self.at(0.2, {"macOverflowMax": 0}), [])
+        open(self.p("mac-overflow.off"), "w").close()
+        self.assertEqual(self.during(0.3, 9), [])
+        self.assertEqual(self.probes, n)
+
+    def test_autogrind_calls_it_only_for_the_live_state(self):
+        """Also while autogrind is off; never from a test or a copy with its own state folder."""
+        ag = load_autogrind()
+        args = types.SimpleNamespace(dry_run=False)
+        for live in (True, False):
+            with mock.patch.object(ag, "STATE", self.td), mock.patch.object(ag, "CONFIG", self.p("no-settings")), mock.patch.object(ag, "OFF_FLAG", self.p("mac-health.json")), \
+                    mock.patch.object(ag, "RUN_LOCK", self.p("lock")), mock.patch.object(ag, "STATUS", self.p("status")), \
+                    mock.patch.object(ag, "ledger", return_value=[]), mock.patch.object(ag, "write_gates"), mock.patch.object(ag, "write_status"), \
+                    mock.patch.object(ag, "kick_host_steps"), mock.patch.object(ag, "kick_ci_fallback"), \
+                    mock.patch.object(ag.mc_host_steps, "Host", lambda live=live: types.SimpleNamespace(state=self.td if live else "/elsewhere")), \
+                    mock.patch.object(ag.SP, "post", return_value=(True, "")) as post, \
+                    mock.patch.object(ag.SP, "_now_ms", return_value=self.T0 + 5 * self.H), contextlib.redirect_stdout(io.StringIO()):
+                self.job_asks(0)
+                mc_mac._write_health_cache(self.p("mac-lane.json"), {"sinceMs": self.T0, "lookMs": self.T0 + 5 * self.H, "why": "x"})
+                self.assertEqual(ag.run(args), 0)
+                self.assertEqual([c.args[0] for c in post.call_args_list], ["omp-alerts"] * live)
 
 
 if __name__ == "__main__":

@@ -7901,10 +7901,10 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 99,
-    "totalLines": 84052,
-    "edgeCount": 282,
-    "topLevelEdgeCount": 207,
+    "moduleCount": 100,
+    "totalLines": 84231,
+    "edgeCount": 284,
+    "topLevelEdgeCount": 209,
     "lazyEdgeCount": 75,
     "topLevelCycles": [],
     "lazyCycles": [
@@ -8002,16 +8002,16 @@
         "lines": 1596
       },
       {
+        "path": "scripts/mc-autogrind",
+        "lines": 1576
+      },
+      {
         "path": "scripts/mc_autogrind_repo.py",
         "lines": 1574
       },
       {
         "path": "scripts/mc_outcomes.py",
         "lines": 1568
-      },
-      {
-        "path": "scripts/mc-autogrind",
-        "lines": 1563
       },
       {
         "path": "scripts/mc-spawn",
@@ -8039,7 +8039,7 @@
       },
       {
         "path": "scripts/mc-mac-worker",
-        "lines": 1073
+        "lines": 1086
       },
       {
         "path": "scripts/mc_boat_gitlab.py",

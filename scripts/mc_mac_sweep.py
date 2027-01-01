@@ -12,11 +12,13 @@ Each folder of a job has a file `owner`: "<pid> <start time> <work folder> <card
   not sent (`rig-get`, mc_mac_files.py) go to a folder on the rig; when that fails, the clone stays for the next try. It also stays when the sweeping run has no broker token (MC_MAC_SCRUB): then nothing can look for the token in it.
   A new run of the same card reads in its task file where that work is.
 - A folder with a file `kept`: the job left it on purpose, because it could not push its work. It stays.
+- A clone that stays, for one of these reasons, loses its node_modules folders (`trim`; card mac-tmp-inode-block): an install
+  makes them again, and three clones with 143,000 such files each left no room for the files of a new job.
 Anything without `owner` (stray files; folders of an older worker) goes away when no process uses it, it did not
 change for GRACE_S, and its last change is older than each live job (so no live job made it). A stray git checkout with
 work that is on no remote stays, and so does the clone of a killed job when an extra worktree or a nested repo has such work.
 
-Usage: mc_mac_sweep.py <root>. Python standard library only: the Mac has no repo copy.
+Usage: mc_mac_sweep.py <root>, or mc_mac_sweep.py --trim <work folder> (the end of a run that keeps its folder). Python standard library only: the Mac has no repo copy.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import time
 GRACE_S = 600
 GIT_TIMEOUT_S = 120
 FILES_TIMEOUT_S = 240  # the whole sweep gets 300 s
+TRIM_WAIT_S = 30
 GOING = ".swept-"  # a folder gets this prefix before it is removed, so a removal that breaks off is only finished later
 LOCK = ".sweep.lock"
 REPORT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "report.py")  # mc_mac_report.py, sent with this file
@@ -246,7 +249,9 @@ def save_work(work: str, card: str) -> bool:
         # Of a worktree only HEAD: its other refs are those of the clone. The first worktree is the clone itself.
         # A submodule that was never fetched is an empty folder without `.git`.
         lost = [] if finished else [*(t for t in trees[1:] if unsaved(t, "HEAD", tuple(known))),
-                                    *(n for n in nested if os.path.lexists(os.path.join(n, ".git")) and unsaved(n))]
+                                    *(n for n in nested if os.path.lexists(os.path.join(n, ".git")) and unsaved(n)),
+                                    # Git ignores node_modules, so a repo that a job made there is in no list above.
+                                    *(c for c in checkouts_in(repo) if "/node_modules/" in c[len(repo):] and unsaved(c))]
     except (OSError, subprocess.SubprocessError) as e:
         why = getattr(e, "stderr", None) or repr(e)
         say(f"WARN: {work} stays: its work could not be saved ({' '.join(str(why).split())[-200:]})")
@@ -331,6 +336,42 @@ def remove(path: str) -> None:
         os.remove(path)
 
 
+def trim(work: str) -> None:
+    """Remove the installed packages (node_modules) in a folder that stays. Commits, open files and copies of rig files
+    (`rig`) stay, and so does a node_modules that git tracks or shows as new files, that holds a repo with unsaved work, or
+    that is in no repo."""
+    found = []
+    for folder, dirs, _files in os.walk(work):  # does not follow links
+        if "node_modules" in dirs and not os.path.islink(os.path.join(folder, "node_modules")):
+            found.append(os.path.join(folder, "node_modules"))
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules") and (folder != work or d != "rig")]
+    gone = 0
+    for n, path in enumerate(found):
+        try:
+            # -c: tracked; -o: new and not ignored, so it is open work and no installed package
+            work_in_it = subprocess.run(["git", "-C", os.path.dirname(path), "ls-files", "-co", "--exclude-standard", "-z", "--", "node_modules"],
+                                        check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S).stdout
+            if work_in_it or any(map(unsaved, checkouts_in(path))):
+                continue
+            os.chmod(path, 0o700)  # a read-only folder cannot move to another parent
+            # Out of the clone first: a removal that breaks off must not look like open files there.
+            going = os.path.join(os.path.dirname(work), f"{GOING}{os.getpid()}-{n}-{os.path.basename(work)}")
+            os.rename(path, going)
+            gone += 1
+            remove(going)
+        except (OSError, subprocess.SubprocessError) as e:
+            say(f"WARN: {path}: {e}")
+    if gone:
+        say(f"removed {gone} node_modules folder(s) from {work}; its work stays")
+
+
+def trim_unused(path: str) -> None:
+    """`trim`, but not below a process that works there: a later run of the job, or a person, can go on in a kept clone.
+    Not through a link: /proc shows the real path of a process, so `users` would not find it."""
+    if not os.path.islink(path) and not users(path, processes()):
+        trim(path)
+
+
 def sweep(root: str) -> list[str]:
     """Remove the leftovers in `root` -> names of the removed entries."""
     dead, loose, half, oldest = [], [], [], time.time()  # oldest: when the oldest live job began
@@ -356,6 +397,7 @@ def sweep(root: str) -> list[str]:
             if clone and os.path.exists(os.path.join(path, "omp.pid")):
                 if not os.environ.get("MC_MAC_SCRUB"):  # its work and its session log can hold the token
                     say(f"WARN: {path} stays: this run has no broker token to look for in it")
+                    trim_unused(path)
                     return
                 # The end of a run also takes the token out of its session log; a killed run did not get there.
                 subprocess.run([sys.executable, REPORT, "--scrub-session", os.path.basename(path)], timeout=GIT_TIMEOUT_S)
@@ -363,6 +405,8 @@ def sweep(root: str) -> list[str]:
             if not clone or all([save_rig_files(path, card), save_work(path, card)]):
                 remove(path)
                 gone.append(os.path.basename(path))
+            else:
+                trim_unused(path)
         except (OSError, subprocess.SubprocessError) as e:
             say(f"WARN: {path}: {e}")
 
@@ -373,6 +417,7 @@ def sweep(root: str) -> list[str]:
             stop_processes(path)
         elif os.path.exists(os.path.join(path, "kept")):
             say(f"{path} stays: its job could not push the work in it")
+            trim_unused(path)
             continue
         drop(path, card, clone)
     for path in loose:
@@ -381,12 +426,23 @@ def sweep(root: str) -> list[str]:
                 name = re.fullmatch(r"(.+)-\d+-\d{10}", os.path.basename(path))  # an older worker: <card>-<pid>-<time>
                 if not name and (own_work := next(filter(unsaved, checkouts_in(path)), None)):
                     say(f"WARN: {path} stays: {own_work} has work that is on no remote")
+                    trim_unused(path)
                     continue
                 drop(path, name.group(1) if name else "-")
     return gone
 
 
 def main(argv: list[str]) -> int:
+    if argv[0] == "--trim":
+        work = os.path.realpath(argv[1])
+        with open(os.path.join(os.path.dirname(work), LOCK), "w") as lock:
+            for _ in range(TRIM_WAIT_S):  # a sweep also finishes removals, but the end of a run does not wait 300 s for it
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                time.sleep(1)
+            trim(work)
+        return 0
     root = os.path.realpath(argv[0])
     with open(os.path.join(root, LOCK), "w") as lock:
         try:

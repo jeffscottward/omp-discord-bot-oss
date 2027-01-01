@@ -274,10 +274,19 @@ fi"""
 trap '' PIPE HUP  # a lost connection must not stop the commit and the push
 say() {{ echo "[mc-mac-worker] $*" 2>/dev/null || true; }}
 push_work() {{  # through a file: git push fails when it cannot write to a closed connection
-  local rc=0
-  git push origin "$1" > "$WORK_DIR/push.log" 2>&1 || rc=$?
-  cat "$WORK_DIR/push.log" 2>/dev/null || true
+  local rc=0 log  # not in /tmp: without room for one more file there, git push would not even start
+  log="$(mktemp {BOOT_DIR}/mc-mac-push.XXXXXX 2>/dev/null)" || log="$WORK_DIR/push.log"
+  git push origin "$1" > "$log" 2>&1 || rc=$?
+  cat "$log" 2>/dev/null || true
+  if [ "$log" != "$WORK_DIR/push.log" ]; then cat "$log" >> "$WORK_DIR/push.log" || true; rm -f "$log"; fi 2>/dev/null
   return "$rc"
+}}
+trim() {{ timeout 120 python3 "$WORK_DIR/sweep.py" --trim "$WORK_DIR" < /dev/null || true; }}  # node_modules only
+commit_rest() {{
+  local left
+  git add -A || return 1  # no commit without the next step
+  git diff --cached --name-only -z | MC_MAC_SCRUB="$BROKER_TOKEN" python3 "$WORK_DIR/report.py" --scrub-files || true
+  git add -A && left="$(git status --porcelain)" && {{ [ -z "$left" ] || git commit -q -m "wip: unfinished Mac run of {job} (${{STOP:-no done receipt}})"; }}
 }}
 WORK_DIR={q_dir}
 REPO_DIR="$WORK_DIR/repo"
@@ -290,6 +299,7 @@ cleanup() {{
   if [ "$KEEP_WORKDIR" -eq 0 ]; then
     rm -rf "$WORK_DIR" || true
   else
+    trim  # first: then there is room for the file below
     touch "$WORK_DIR/kept" || true
     say "WARN: preserving $WORK_DIR on $(hostname) because work could not be committed or pushed"
   fi
@@ -408,6 +418,10 @@ git remote add origin {q_remote}
 git fetch -q --no-tags {depth}origin {q_start} {q_track}
 git checkout -q --no-track -B {q_branch} refs/mc-mac/start
 {"git reset -q HEAD~1  # the files of the earlier run are uncommitted here too, so publish cannot send them unseen" if uncommitted else ""}
+# A repo without a rule for it: never in a commit of this run. With a rule, git decides: a fixture in test/node_modules can be work.
+if [ -z "$(git ls-files -- ':(glob)**/node_modules/**')" ] && ! git check-ignore -q node_modules/x; then
+  mkdir -p .git/info && echo node_modules >> .git/info/exclude
+fi
 BASE_SHA="$(git rev-parse HEAD)"
 
 watch_rig() {{  # omp talks to the model provider directly: without this it works on after the connection to the rig is gone
@@ -431,8 +445,7 @@ if [ -n "$WATCH" ]; then kill "$WATCH" 2>/dev/null; fi
 STOP="$(cat "$WORK_DIR/stop" 2>/dev/null)"
 if [ ! -e "$WORK_DIR/receipt" ] && [ -n "$(git status --porcelain)" ]; then
   say "no done receipt; committing the unfinished files..."
-  git add -A && git diff --cached --name-only -z | MC_MAC_SCRUB="$BROKER_TOKEN" python3 "$WORK_DIR/report.py" --scrub-files || true
-  git add -A && git commit -q -m "wip: unfinished Mac run of {job} (${{STOP:-no done receipt}})" || KEEP_WORKDIR=1
+  commit_rest || {{ trim; commit_rest; }} || KEEP_WORKDIR=1  # mostly a full /tmp: the packages need the most files
   git prune --expire=now || true  # the first `git add` can have stored a file with the token
 fi
 set -e

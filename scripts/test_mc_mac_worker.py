@@ -7,6 +7,7 @@ arguments. No network, no real card, no real ledger."""
 
 import argparse
 import contextlib
+import fcntl
 import glob
 import importlib.machinery
 import importlib.util
@@ -891,6 +892,14 @@ class MacWorkerStops(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def end_processes(self):
+        """The helper of omp and the watch loop of a killed run end some time later."""
+        for pid, p in mc_mac_sweep.processes().items():
+            if any(ln.startswith(self.mac) for ln in p.links):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        time.sleep(0.5)
+
     def rescue_branches(self):
         return self.git("branch", "--list", "--format=%(refname:short)", "*-rescue-*").split()
 
@@ -1135,11 +1144,7 @@ exec {shutil.which("git")} "$@"
         self.sweep_here()
         out = io.StringIO()
         with mock.patch.object(mc_mac_sweep, "GRACE_S", 0), contextlib.redirect_stdout(out):
-            for pid, p in mc_mac_sweep.processes().items():  # the helper of omp and the watch loop end some time later
-                if any(ln.startswith(self.mac) for ln in p.links):
-                    with contextlib.suppress(ProcessLookupError):
-                        os.kill(pid, signal.SIGKILL)
-            time.sleep(0.5)
+            self.end_processes()
             mc_mac_sweep.sweep(self.mac)
         self.assertEqual(self.left(), [])
         self.assertIn(f"saved ref={self.rescue_branches()[0]} card=c1", out.getvalue())
@@ -1191,6 +1196,148 @@ exec {shutil.which("git")} "$@"
         self.assertIn("c1-1-1 stays: its job could not push", self.next_run())
         self.assertEqual(self.left(), ["c1-1-1"])
 
+    # ---- card mac-tmp-inode-block ----
+    PACKAGES = ("printf 'node_modules/\\n' > .gitignore; echo 1 > a; git add -A; git commit -qm work; echo 2 > a; echo new > b; "
+                "mkdir -p node_modules/x apps/w/node_modules/ro node_modules/mine apps/t/node_modules; "
+                "echo x > node_modules/x/f; echo x > apps/w/node_modules/ro/f; chmod 555 apps/w/node_modules/ro apps/w/node_modules; "
+                "echo t > apps/t/node_modules/patched; git add -f apps/t/node_modules/patched")
+
+    def packages_left(self, work):
+        return sorted(os.path.relpath(d, work) for d, _, _ in os.walk(work) if os.path.basename(d) == "node_modules")
+
+    def test_kept_folder_loses_its_packages_and_keeps_the_work(self):
+        """Three kept clones with 143,000 files each blocked every start on the Mac for a day."""
+        work = os.path.join(self.mac, "c1-1-1")
+        repo = os.path.join(work, "repo")
+        subprocess.run(["git", "clone", "-q", self.repo, repo], check=True)
+        subprocess.run(["bash", "-ec", self.PACKAGES], cwd=repo, check=True)
+        subprocess.run(["bash", "-ec", "mkdir -p ../rig/home/p/node_modules/x node_modules/mine; cd node_modules/mine; git init -q; "
+                        "echo w > w; git add w; git commit -qm mine; cd ../..; git worktree add -q -b wt ../wt; mkdir -p ../wt/node_modules/y; "
+                        "ln -s ../../../repo/node_modules ../wt/sub-link; git worktree add -q --detach ../wl; ln -s ../repo/node_modules ../wl/node_modules"],
+                       cwd=repo, check=True)
+        self.write("mac/c1-1-1/owner", f"999999999 1 {work} c1\n")
+        self.write("mac/c1-1-1/kept", "")
+        self.write("mac/c1-1-1/push.log", "! [rejected]\n")
+
+        def facts():
+            return [subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout
+                    for a in (("log", "--all", "--format=%H %s"), ("status", "--porcelain"), ("diff",), ("diff", "--cached"))]
+        before = facts()
+        with subprocess.Popen(["sleep", "60"], cwd=repo) as user:
+            self.assertNotIn("removed", self.next_run(), "a later run of the job, or a person, works there")
+            user.kill()
+        out = self.next_run()
+        self.assertEqual(self.packages_left(work), ["repo/apps/t/node_modules", "repo/node_modules", "rig/home/p/node_modules"],
+                         "tracked, with a repo that has unsaved work, a copy of a rig file")
+        self.assertIn("removed 2 node_modules folder(s)", out)
+        shutil.rmtree(os.path.join(repo, "node_modules", "mine"))
+        self.assertIn("removed 1 node_modules folder(s)", self.next_run("--sweep"))
+        self.assertEqual(self.packages_left(work), ["repo/apps/t/node_modules", "rig/home/p/node_modules"])
+        self.assertEqual(facts(), before, "commits and uncommitted work stay")
+        for name in ("push.log", "kept", "wl/node_modules", "repo/b"):
+            self.assertTrue(os.path.lexists(os.path.join(work, name)), name)
+        self.assertEqual(self.left(), ["c1-1-1"], "nothing of the removal is left")
+        self.assertNotIn("node_modules", self.next_run(), "nothing to do the next time")
+
+    def test_clone_that_waits_for_the_next_try_also_loses_its_packages(self):
+        self.killed_run(early=[["bash", "-c", "echo node_modules > .gitignore; mkdir node_modules; echo x > node_modules/f; echo 1 > new.txt"]])
+        self.end_processes()
+        with mock.patch.object(mc_mac, "BROKER_TOKEN_FILE", self.p("no-such-file")):
+            self.assertIn("this run has no broker token", self.next_run())
+        work = os.path.join(self.mac, self.left()[0])
+        self.assertEqual(self.packages_left(work), [])
+        self.next_run()
+        self.assertEqual(self.git("show", f"{self.rescue_branches()[0]}:new.txt"), "1\n")
+
+    def run_that_cannot_push(self, **plan):
+        """The rig refuses each push of the job -> output of the run."""
+        hook = os.path.join(self.repo, ".git", "hooks", "pre-receive")
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho no room on the rig >&2; exit 1\n")
+        os.chmod(hook, 0o755)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.run_worker({"*": {"text": "x", **plan}})
+        return out.getvalue()
+
+    def test_run_that_keeps_its_folder_removes_the_packages_itself(self):
+        out = self.run_that_cannot_push(early=[["bash", "-c", self.PACKAGES]])
+        work, = (os.path.join(self.mac, n) for n in self.left())
+        self.assertIn("removed 2 node_modules folder(s)", out)
+        self.assertEqual(self.packages_left(work), ["repo/apps/t/node_modules"])
+        self.assertTrue(os.path.exists(os.path.join(work, "kept")))
+        with open(os.path.join(work, "push.log"), encoding="utf-8") as f:
+            self.assertEqual(f.read().count("no room on the rig"), 2, "both tries are in the log")
+        log = subprocess.run(["git", "-C", os.path.join(work, "repo"), "log", "--format=%s"], capture_output=True, text=True).stdout
+        self.assertEqual(log.splitlines(), ["wip: unfinished Mac run of c1 (no done receipt)", "work", "init"])
+
+    def test_packages_that_the_repo_does_not_ignore_stay_out_of_the_commit(self):
+        out = self.run_that_cannot_push(early=[["bash", "-c", "mkdir node_modules; echo x > node_modules/f; echo 1 > new.txt"]])
+        self.assertIn("removed 1 node_modules folder(s)", out)
+        repo = os.path.join(self.mac, self.left()[0], "repo")
+        self.assertEqual(subprocess.run(["git", "-C", repo, "ls-files"], capture_output=True, text=True).stdout, "new.txt\n")
+        self.assertEqual(self.packages_left(repo), [])
+
+    def test_new_files_in_a_folder_that_the_repo_does_not_ignore_are_work(self):
+        """The repo ignores only its own /node_modules; a job adds a test fixture with that name."""
+        self.write("rig/.gitignore", "/node_modules\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rule")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.run_worker({"*": {"text": "x", "early": [["bash", "-c", "mkdir -p node_modules test/node_modules/p; echo x > node_modules/f; "
+                                                                        "echo 1 > test/node_modules/p/index.js"]]}})
+        self.assertEqual(self.git("show", "ws/job:test/node_modules/p/index.js"), "1\n")
+        self.assertNotIn("node_modules/f", self.git("ls-tree", "-r", "--name-only", "ws/job").split())
+
+    def test_trim_leaves_open_work_and_a_linked_folder(self):
+        work = os.path.join(self.mac, "c1-1-1")
+        repo = os.path.join(work, "repo")
+        subprocess.run(["git", "clone", "-q", self.repo, repo], check=True)
+        subprocess.run(["bash", "-ec", "echo /node_modules > .git/info/exclude; mkdir -p node_modules test/node_modules; "
+                        "echo x > node_modules/f; echo 1 > test/node_modules/index.js"], cwd=repo, check=True)
+        link = os.path.join(self.mac, "moved")
+        os.symlink(work, link)
+        with contextlib.redirect_stdout(io.StringIO()):
+            mc_mac_sweep.trim_unused(link)
+            self.assertEqual(self.packages_left(work), ["repo/node_modules", "repo/test/node_modules"])
+            mc_mac_sweep.trim_unused(work)
+        self.assertEqual(self.packages_left(work), ["repo/test/node_modules"])
+
+    def test_repo_that_tracks_packages_commits_a_new_one(self):
+        os.makedirs(os.path.join(self.repo, "lib", "node_modules"))
+        self.write("rig/lib/node_modules/a", "1")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "vendored")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.run_worker({"*": {"text": "x", "early": [["bash", "-c", "echo 2 > lib/node_modules/b"]]}})
+        self.assertEqual(self.git("show", "ws/job:lib/node_modules/b"), "2\n")
+
+    def test_end_of_a_run_waits_only_a_short_time_for_a_sweep(self):
+        work = os.path.join(self.mac, "c1-1-1")
+        subprocess.run(["git", "clone", "-q", self.repo, os.path.join(work, "repo")], check=True)
+        os.makedirs(os.path.join(work, "repo", "node_modules", "x"))
+        with open(os.path.join(self.mac, mc_mac_sweep.LOCK), "w") as lock, mock.patch.object(mc_mac_sweep, "TRIM_WAIT_S", 1), \
+                contextlib.redirect_stdout(io.StringIO()):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(mc_mac_sweep.main(["--trim", work]), 0)
+        self.assertEqual(self.packages_left(work), [])
+
+    def test_full_tmp_at_the_end_of_a_run_keeps_no_work_back(self):
+        """Without room for one more file `git add` fails, and so did `git push`, because its log was in /tmp."""
+        git = self.p("bin", "git")
+        self.write("bin/git", f"""#!/bin/bash
+if [ "$1" = add ] && [ -e node_modules/big ]; then echo "No space left on device" >&2; exit 128; fi
+exec {shutil.which("git")} "$@"
+""")
+        os.chmod(git, 0o755)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.run_worker({"*": {"text": "x", "early": [["bash", "-c", "echo node_modules > .gitignore; mkdir node_modules ../push.log; "
+                                                                        "echo x > node_modules/big; echo 1 > new.txt"]]}})
+        self.assertEqual(self.git("show", "ws/job:new.txt"), "1\n")
+        self.assertEqual(self.left(), [])
+        self.assertEqual(glob.glob(os.path.join(self.mw.BOOT_DIR, "mc-mac-push.*")), [])
+
     def test_things_without_an_owner(self):
         """Stray files and the folders of an older worker: only when old, unused, and older than each live job."""
         os.makedirs(os.path.join(self.mac, "tool-bin"))
@@ -1222,6 +1369,7 @@ exec {shutil.which("git")} "$@"
         """Review round 5: `git push` does not hold the files of an extra worktree or of a nested repo."""
         dirty = {"open file in a worktree": "git worktree add -q -b wt ../wt; echo x > ../wt/p.txt",
                  "commit of a detached worktree": "git worktree add -q --detach ../wd; cd ../wd; echo c > c; git add c; git commit -qm detached",
+                 "repo in the packages": "git init -q node_modules/n; cd node_modules/n; echo x > p; git add p; git commit -qm nested",
                  "nested repo": "git init -q n; cd n; echo x > p; git add p; git commit -qm nested",
                  "change in a known nested repo": "git init -q n; cd n; echo a > p; git add p; git commit -qm nested; cd ..; "
                                                   "git add n; git commit -qm link; echo b > n/p"}
