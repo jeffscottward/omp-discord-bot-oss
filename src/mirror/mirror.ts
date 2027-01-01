@@ -102,6 +102,10 @@ export class Mirror {
   #hookBuffer = new Map<string, { ts: number; ev: HookEvent }[]>();
   /** Card provider-logo-emoji: per-channel rename debounce (renameDue). */
   #renames = new Map<string, { want: string; since: number; last: number }>();
+  /** Topic edits and moves without an answer from Discord yet: "topic:<channel id>", "move:<channel id>" (#edit). */
+  #openEdits = new Set<string>();
+  /** How long a sync pass waits for a channel move. Public for tests. */
+  editWaitMs = 5_000;
   #lastEdit = new Map<string, number>();
   /** Consecutive failed status-card writes per channel for exponential retry backoff. */
   #flushFails = new Map<string, number>();
@@ -814,6 +818,37 @@ export class Mirror {
     }
   }
 
+  /**
+   * Send a channel edit that must not stop the sync pass (card mirror-topic-edit-stall). Discord allows 2 name or topic edits
+   * per channel in 10 min; discord.js waits that out, and queues a later move of the same channel behind it. While an edit is
+   * open no second one of its kind is sent for the channel: the first pass after the answer sends the value wanted then.
+   * True: Discord did it. False: refused, or no answer within editWaitMs (the edit stays open).
+   */
+  async #edit(kind: "topic" | "move", ch: TextChannel, send: () => Promise<boolean>): Promise<boolean> {
+    const key = `${kind}:${ch.id}`;
+    if (this.#openEdits.has(key)) return false;
+    this.#openEdits.add(key);
+    const t0 = Date.now();
+    const done = (async () => {
+      let result = "refused";
+      try {
+        const ok = await send();
+        if (ok) result = "accepted";
+        return ok;
+      } catch (err) {
+        result = `refused (${(err as Error).message})`;
+        return false;
+      } finally {
+        this.#openEdits.delete(key);
+        const ms = Date.now() - t0;
+        if (ms > this.editWaitMs) log(`${kind} edit of ${ch.name}: Discord answered after ${Math.round(ms / 1000)} s: ${result}`);
+      }
+    })();
+    const ok = await Promise.race([done, Bun.sleep(this.editWaitMs).then(() => false)]);
+    if (this.#openEdits.has(key)) log(`${kind} edit of ${ch.name}: no answer from Discord after ${this.editWaitMs / 1000} s; it stays open and the sync goes on`);
+    return ok;
+  }
+
   /** Public for tests. */
   async apply(guild: Guild, machine: Machine, live: LivePane[]): Promise<void> {
     const { create, update, archive } = this.plan(machine, live);
@@ -893,19 +928,21 @@ export class Mirror {
     let fullFail = false;
     /** Move a channel into a stack category (counts toward MOVES_PER_PASS). A failed move waits OVERFLOW_RETRY_MS. */
     const move = async (ch: TextChannel, target: string, s: string): Promise<boolean> => {
-      if (Date.now() - (this.#moveFailedAt.get(ch.id) ?? 0) < OVERFLOW_RETRY_MS) return false;
+      if (this.#openEdits.has(`move:${ch.id}`) || Date.now() - (this.#moveFailedAt.get(ch.id) ?? 0) < OVERFLOW_RETRY_MS) return false;
       moves++;
-      try {
-        await ch.setParent(target, { lockPermissions: false });
-        this.#moveFailedAt.delete(ch.id);
-        log(`moved ${ch.name} to the ${s} stack category ${target}`);
-        return true;
-      } catch (err) {
-        this.#moveFailedAt.set(ch.id, Date.now());
-        log(`move ${ch.name} to ${target} failed: ${(err as Error).message}`);
-        if (/maximum number of channels/i.test((err as Error).message)) this.#fullUntil.set(target, Date.now() + OVERFLOW_RETRY_MS);
-        return false;
-      }
+      return this.#edit("move", ch, async () => {
+        try {
+          await ch.setParent(target, { lockPermissions: false });
+          this.#moveFailedAt.delete(ch.id);
+          log(`moved ${ch.name} to the ${s} stack category ${target}`);
+          return true;
+        } catch (err) {
+          this.#moveFailedAt.set(ch.id, Date.now());
+          log(`move ${ch.name} to ${target} failed: ${(err as Error).message}`);
+          if (/maximum number of channels/i.test((err as Error).message)) this.#fullUntil.set(target, Date.now() + OVERFLOW_RETRY_MS);
+          return false;
+        }
+      });
     };
     // Owner 2026-10-30 (card discord-thread-fallback): when no channel can be made, the pane gets a public thread
     // in the 🧵 jobs channel, so the owner can still read replies, answer menus and type. allowThread=false: real channel only.
@@ -1113,8 +1150,10 @@ export class Mirror {
         // Owner 2026-10-24: a channel in an overflow or stack category stays there (moving it back fails while 🖥️ Rig is full).
         const paneCats = new Set([...cats, ...Object.values(stackCats).flat()]);
         // A full 🖥️ Rig would refuse the move: no PATCH every pass.
-        if (!moved && !pinned && !baseGone && !paneCats.has(ch.parentId ?? "") && count(parentId ?? "") < CATEGORY_LIMIT) await ch.setParent(parentId, { lockPermissions: false }).catch(() => {});
-        if (ch.topic !== this.#topic(p)) await ch.setTopic(this.#topic(p)).catch(() => {});
+        if (!moved && !pinned && !baseGone && !paneCats.has(ch.parentId ?? "") && count(parentId ?? "") < CATEGORY_LIMIT) await this.#edit("move", ch, () => ch.setParent(parentId, { lockPermissions: false }).then(() => true));
+        // Not awaited: no step of the pass needs the answer.
+        const topic = this.#topic(p);
+        if (ch.topic !== topic) void this.#edit("topic", ch, () => ch.setTopic(topic).then(() => true));
       }
       if (e.sessionFile !== p.sessionFile) {
         e.offset = undefined; // new session: mirror from now on

@@ -10,6 +10,8 @@ Non-disruption guarantees on omarchy-mac:
 - Works exclusively inside a temporary directory under `/tmp/mc-mac-worker/<slug>-<pid>`
   and removes it on exit. What a killed job leaves there, the next run, `--check` or `--sweep` removes (mc_mac_sweep.py).
   mc_mac.check_mac_reachable starts `--sweep` when the Mac has no room for a job, because then no run comes.
+- RUNNER_TEMP of a job is a folder of its own on disk (MAC_DISK), removed on exit: /tmp is memory with a fixed number of
+  files, and each run of a test database of Example Org needs 80,000 (card mac-tmp-inodes-test-postgres).
 - Runs OMP at low CPU priority (`nice -n 10`).
 - Clones from `ssh://omarchy-rig<rig_repo>` and pushes finished work back to a feature
   branch on `omarchy-rig` (never force-pushes, never pushes directly to `main`).
@@ -80,6 +82,8 @@ TUNNEL_TRIES = 8
 PORT_BUSY = "remote port forwarding failed"  # ssh's own message; it ends before the remote command starts
 UNSENT_RE = re.compile(r"^\[mc-mac-worker\] run-files unsent=(\S+)$", re.M)
 MAC_TMP = "/tmp/mc-mac-worker"  # on the Mac: the folders of all jobs
+MAC_DISK = '"$HOME/.cache/mc-mac"'  # on the Mac, as shell text: RUNNER_TEMP of each job; a short path, because a database has its socket there
+SCRATCH_MIN_GB = 5  # with less free disk space the test databases go to /tmp, as before; one run needs 0.3 GB, and the Mac had 13 GB free (2027-01-01)
 BOOT_DIR = "/dev/shm"  # on the Mac: for the scripts themselves; it has room when /tmp is full
 SAVED_RE = re.compile(r"^\[mc-mac-worker\] sweep: saved (ref|files)=(\S+) card=(\S+)$")  # mc_mac_sweep: save_work, save_rig_files
 WORK_RE = re.compile(r"^\[mc-mac-worker\] run-work commits=(\d+) ref=(\S*) kept=(\S*)$", re.M)
@@ -153,6 +157,24 @@ stop_daemon() {
   done
   rm -rf "$DAEMON_DIR" 2>/dev/null || true
 }"""
+
+
+# Not in the work folder: `stop_lost_run` waits until that is gone. RUNNER_TEMP is always set, because the prompt names it.
+# OWN_DAEMON made `OWNER`. realpath: the sweep looks for this text in the environment of processes.
+OWN_SCRATCH = """if [ "$(df -Pk "$HOME" | awk 'NR==2{print $4}')" -ge @MIN_KB@ ] && mkdir -p @MAC_DISK@ \\
+    && SCRATCH="$(realpath "$(mktemp -d @MAC_DISK@/t.XXXXXX)")" && echo "$$ ${OWNER[21]} $WORK_DIR" @CARD@ > "$SCRATCH/owner" \\
+    && mkdir "$SCRATCH/t"; then
+  export RUNNER_TEMP="$SCRATCH/t"  # a test setup can empty it, and `owner` stays
+else
+  export RUNNER_TEMP="$DAEMON_DIR/t"  # goes away with that folder
+  mkdir "$RUNNER_TEMP" || true
+  say "WARN: no folder on disk for test databases (it needs @MIN_GB@ GB free space); they go to /tmp"
+fi"""
+
+
+def _own_scratch(card: str = "") -> str:
+    return (OWN_SCRATCH.replace("@MIN_KB@", str(SCRATCH_MIN_GB * 1024 * 1024)).replace("@MIN_GB@", str(SCRATCH_MIN_GB))
+            .replace("@MAC_DISK@", MAC_DISK).replace("@CARD@", shlex.quote(card or "-")))
 
 
 def _own_daemon(card: str = "") -> str:
@@ -237,7 +259,9 @@ def build_remote_script(
         f"copies files or folders of the rig to {work_dir}/rig/<full path>. Edit them there; `rig-put <path>...` sends changed and new "
         f"files back, `rig-put <file> --as <rig path>` sends any file. When a task says \"edit in place on the rig\", it "
         f"means these three steps. When a file changed on the rig meanwhile, rig-put writes "
-        f"nothing: rig-get it again, merge, rig-put. For another git repo: `git clone --depth 50 ssh://{rig_host}<path on the rig>`. "
+        f"nothing: rig-get it again, merge, rig-put. For another git repo: `git clone --depth 50 ssh://{rig_host}<path on the rig>`, and "
+        f"delete that clone when its work is pushed: /tmp is memory with room for a fixed number of files, and other jobs use it too. "
+        f"Put test databases and other large temporary files in \"$RUNNER_TEMP\" (deleted at the end of this run, so no clone or worktree in it). "
         f"rig-get refuses files with logins or keys: never copy or print one; run the step that needs it with `rig`. "
         + ("This job has no repo: the git checkout here is an empty start folder. Send every result with rig-put. " if empty else "")
         + (f"`rig` cannot change systemd units; it can queue restart-when-idle.sh as the task says.{mc_host_steps.job_hint(card)} "
@@ -297,6 +321,7 @@ REPO_DIR="$WORK_DIR/repo"
 BIN_DIR="$WORK_DIR/bin"
 TASK_FILE="$WORK_DIR/task.md"
 KEEP_WORKDIR=0
+SCRATCH=""
 {_own_daemon(card)}
 cleanup() {{
   stop_daemon
@@ -307,8 +332,11 @@ cleanup() {{
     touch "$WORK_DIR/kept" || true
     say "WARN: preserving $WORK_DIR on $(hostname) because work could not be committed or pushed"
   fi
+  # When work stays, the next sweep looks for a worktree of it in there first (not in the folder for a full disk).
+  if [ -n "$SCRATCH" ] && [ "$KEEP_WORKDIR" -eq 0 ]; then rm -rf "$SCRATCH" || true; fi
 }}
 trap cleanup EXIT
+{_own_scratch(card)}
 
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/mc" <<'MC_SHIM'
@@ -497,7 +525,7 @@ def _send_file(module, name: str) -> str:
 
 def _sweep_run() -> str:
     return (f'{{ {_send_file(mc_mac_sweep, "sweep.py")} && '
-            f'MC_MAC_SCRUB="$BROKER_TOKEN" timeout 300 python3 "$WORK_DIR/sweep.py" {shlex.quote(MAC_TMP)} < /dev/null; }}')
+            f'MC_MAC_SCRUB="$BROKER_TOKEN" timeout 300 python3 "$WORK_DIR/sweep.py" {shlex.quote(MAC_TMP)} {MAC_DISK} < /dev/null; }}')
 
 
 def _sweep_call() -> str:
@@ -513,7 +541,8 @@ say() {{ echo "[mc-mac-worker] $*"; }}
 free() {{ df -Ph {root} | awk 'NR==2{{print $4}}'; }}
 files() {{ df -Pi {root} | awk 'NR==2{{print $4}}'; }}  # the tmpfs has a fixed number of files (card mac-worker-tmp-inodes)
 {READ_BROKER}
-[ -d {root} ] || {{ say "sweep: no {root} on this host"; exit 0; }}
+[ -d {root} ] || [ -d {MAC_DISK} ] || {{ say "sweep: no {root} on this host"; exit 0; }}
+mkdir -p {root}  # a restart empties /tmp, but not the folders on disk
 WORK_DIR="$(mktemp -d {BOOT_DIR}/mc-mac-sweep.XXXXXX)" || exit 1
 trap 'rm -rf "$WORK_DIR"' EXIT
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"

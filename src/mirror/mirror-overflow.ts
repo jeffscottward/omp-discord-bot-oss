@@ -175,14 +175,17 @@ export function saveMirrorValue(key: string, value: unknown, file = CONFIG_FILE)
  * `rejectOnRateLimit`, set in main.ts). Before, the sync awaited an 11-17 h wait and stopped mirroring.
  */
 export const CREATE_WAIT_MAX_MS = 60_000;
-export function rejectLongChannelCreate(d: { method: string; route: string; timeToReset: number }): boolean {
+/** Card mirror-topic-edit-stall: a 429 for only one kind of edit has its wait in retryAfter; timeToReset is then about 1 s. */
+type RateLimitTimes = { timeToReset: number; retryAfter?: number };
+const waitMs = (d: RateLimitTimes) => Math.max(d.timeToReset, d.retryAfter ?? 0);
+export function rejectLongChannelCreate(d: RateLimitTimes & { method: string; route: string }): boolean {
   // Owner 2026-10-30: thread creates (🧵 jobs fallback) also fail at once instead of waiting hours inside sync.
-  return d.method.toUpperCase() === "POST" && (d.route === "/guilds/:id/channels" || d.route === "/channels/:id/threads") && d.timeToReset > CREATE_WAIT_MAX_MS;
+  return d.method.toUpperCase() === "POST" && (d.route === "/guilds/:id/channels" || d.route === "/channels/:id/threads") && waitMs(d) > CREATE_WAIT_MAX_MS;
 }
 /** A discord.js RateLimitError (thrown because of rejectOnRateLimit): its wait in ms, else null. */
 export function rateLimitWait(err: unknown): number | null {
-  const e = err as { name?: unknown; timeToReset?: unknown };
-  return typeof e?.timeToReset === "number" && String(e.name ?? "").startsWith("RateLimitError") ? e.timeToReset : null;
+  const e = err as Partial<RateLimitTimes> & { name?: unknown };
+  return typeof e?.timeToReset === "number" && String(e.name ?? "").startsWith("RateLimitError") ? waitMs({ timeToReset: e.timeToReset, retryAfter: e.retryAfter }) : null;
 }
 /** Channels the mirror leaves alone (owner 2026-10-19: channels switched to the local model). */
 export const DETACHED_CHANNEL_IDS = new Set<string>([...CONFIG.localOmpChannelIds, ...CONFIG.veniceChannelIds, ...CONFIG.uncensoredChannelIds, ...CONFIG.unrestrictedChannelIds]);

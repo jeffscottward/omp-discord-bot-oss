@@ -151,6 +151,10 @@ describe("category limit", () => {
     expect(rejectLongChannelCreate({ method: "PATCH", route: "/channels/:id", timeToReset: 600_000 })).toBe(false);
     expect(rateLimitWait(Object.assign(new Error("x"), { name: "RateLimitError[/x]", timeToReset: 5 }))).toBe(5);
     expect(rateLimitWait(new Error("Maximum number of channels"))).toBeNull();
+    // Card mirror-topic-edit-stall: values of @discordjs/rest 2.6.3 for a 429 with Retry-After 600 and room left in the bucket.
+    const part = { timeToReset: 1_100, retryAfter: 600_000 };
+    expect(rejectLongChannelCreate({ method: "POST", route: "/guilds/:id/channels", ...part })).toBe(true);
+    expect(rateLimitWait(Object.assign(new Error("x"), { name: "RateLimitError[/x]", ...part }))).toBe(600_000);
   });
   test("overflow categories are used in order when the main one is full", () => {
     const counts: Record<string, number> = { rig: CATEGORY_LIMIT, rig2: 7 };

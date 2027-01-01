@@ -10,7 +10,7 @@
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1837
+      "lines": 1876
     },
     {
       "path": "src/format/devicecodes.ts",
@@ -248,7 +248,7 @@
     },
     "src/mirror": {
       "modules": 12,
-      "lines": 3621
+      "lines": 3663
     },
     "src/ops": {
       "modules": 16,
@@ -392,7 +392,7 @@
       "path": "src/mirror/mirror.ts",
       "fanOut": 18,
       "fanIn": 3,
-      "lines": 1837
+      "lines": 1876
     },
     {
       "path": "src/http.ts",
@@ -2813,7 +2813,7 @@
     {
       "path": "src/mirror/mirror-overflow.ts",
       "cluster": "src/mirror",
-      "lines": 188,
+      "lines": 191,
       "imports": [
         "src/channels/archivelimit.ts",
         "src/config.ts",
@@ -2879,7 +2879,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1837,
+      "lines": 1876,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -7902,7 +7902,7 @@
       "kit/bin"
     ],
     "moduleCount": 100,
-    "totalLines": 84258,
+    "totalLines": 84349,
     "edgeCount": 284,
     "topLevelEdgeCount": 209,
     "lazyEdgeCount": 75,
@@ -8030,12 +8030,12 @@
         "lines": 1226
       },
       {
-        "path": "scripts/mc_repo_route.py",
-        "lines": 1137
+        "path": "scripts/mc-mac-worker",
+        "lines": 1142
       },
       {
-        "path": "scripts/mc-mac-worker",
-        "lines": 1113
+        "path": "scripts/mc_repo_route.py",
+        "lines": 1137
       },
       {
         "path": "scripts/mc_spawn_lanes.py",
@@ -8123,6 +8123,10 @@
       },
       {
         "path": "kit/bin/mc-prwatch",
+        "lines": 521
+      },
+      {
+        "path": "scripts/mc_mac_sweep.py",
         "lines": 521
       },
       {

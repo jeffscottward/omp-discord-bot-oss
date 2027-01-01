@@ -22,7 +22,7 @@
 | `src/jobs` | 25 | 8033 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 13 | 3104 |
-| `src/mirror` | 12 | 3621 |
+| `src/mirror` | 12 | 3663 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2820 |
@@ -62,7 +62,7 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/main.ts` | 149 | 0 | 9294 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
-| `src/mirror/mirror.ts` | 18 | 3 | 1837 |
+| `src/mirror/mirror.ts` | 18 | 3 | 1876 |
 | `src/http.ts` | 16 | 3 | 765 |
 | `src/format/outbound.ts` | 13 | 4 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
@@ -81,7 +81,7 @@ None (0 strongly connected components of size > 1).
 | Module | Lines |
 |---|---:|
 | `src/main.ts` | 9294 |
-| `src/mirror/mirror.ts` | 1837 |
+| `src/mirror/mirror.ts` | 1876 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
 | `src/jobs/omp.ts` | 1355 |
@@ -134,11 +134,11 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 100 (84258 lines)
+- **Python modules (deduped):** 100 (84349 lines)
 - **Internal import edges:** 284 (209 top-level, 75 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
-- **Python files > 500 lines:** 49
+- **Python files > 500 lines:** 50
 
 ### Python Lazy Cycles (Reported, Not Blocking)
 

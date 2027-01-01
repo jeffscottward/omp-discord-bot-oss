@@ -9,7 +9,7 @@ Owner instruction (2026-12-08):
 
 Design rules:
 - Non-disruptive: headless execution over `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes omarchy-mac`
-  under `/tmp/mc-mac-worker/` with `nice -n 10`. Never opens GUI/Herdr windows, steals focus, or writes
+  under `/tmp/mc-mac-worker/` (test databases: `~/.cache/mc-mac/`) with `nice -n 10`. Never opens GUI/Herdr windows, steals focus, or writes
   into `omarchy-mac` top-level `~` or user folders.
 - Only hardware and safety keep a job off the Mac (owner 2026-12-28, card mac-takes-file-jobs): GPU, audio, desktop,
   Herdr, browser tests; trading, RemoteVPS, `boatOnly`, owner-gated risks; a login or key that the task needs. Rig files,

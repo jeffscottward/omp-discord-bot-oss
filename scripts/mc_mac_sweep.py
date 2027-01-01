@@ -16,9 +16,15 @@ Each folder of a job has a file `owner`: "<pid> <start time> <work folder> <card
   makes them again, and three clones with 143,000 such files each left no room for the files of a new job.
 Anything without `owner` (stray files; folders of an older worker) goes away when no process uses it, it did not
 change for GRACE_S, and its last change is older than each live job (so no live job made it). A stray git checkout with
-work that is on no remote stays, and so does the clone of a killed job when an extra worktree or a nested repo has such work.
+work that is on no remote stays (not in a daemon folder d.??????, which holds the broker token), and so does the clone of a killed job when an extra worktree or a nested repo has such work.
 
-Usage: mc_mac_sweep.py <root>, or mc_mac_sweep.py --trim <work folder> (the end of a run that keeps its folder). Python standard library only: the Mac has no repo copy.
+The second root is on disk (card mac-tmp-inodes-test-postgres): RUNNER_TEMP of each job, with its test databases. It has an
+`owner` too, and goes away when the job is gone, unless the job made a worktree or a clone in it that can have unsaved work
+(a bare clone is not seen, see `work_in_scratch`). With a full disk RUNNER_TEMP is in the daemon folder: that always goes away.
+When the file system of the first root has room for fewer than LOW_FILES more files, the sweep also counts the files of
+each entry next to that root and names the largest: most of them are not from mc-mac-worker, and it never removes those.
+
+Usage: mc_mac_sweep.py <root>..., or mc_mac_sweep.py --trim <work folder> (the end of a run that keeps its folder). Python standard library only: the Mac has no repo copy.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ GRACE_S = 600
 GIT_TIMEOUT_S = 120
 FILES_TIMEOUT_S = 240  # the whole sweep gets 300 s
 TRIM_WAIT_S = 30
+LOW_FILES = 400_000  # two starts (mc_mac.MIN_TMP_FILES); /tmp of the Mac holds 1,048,576
 GOING = ".swept-"  # a folder gets this prefix before it is removed, so a removal that breaks off is only finished later
 LOCK = ".sweep.lock"
 REPORT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "report.py")  # mc_mac_report.py, sent with this file
@@ -111,10 +118,11 @@ def last_change(path: str) -> float:
 
 
 def stop_processes(daemon_dir: str) -> None:
-    """Stop what a dead job left running, like stop_daemon of mc-mac-worker: every process with its OMP_DAEMON_DIR."""
-    entry = os.fsencode(f"OMP_DAEMON_DIR={daemon_dir}")
+    """Stop what a dead job left running, like stop_daemon of mc-mac-worker: every process with its OMP_DAEMON_DIR, or
+    with its RUNNER_TEMP (a test database)."""
+    entries = {os.fsencode(e) for e in (f"OMP_DAEMON_DIR={daemon_dir}", f"RUNNER_TEMP={daemon_dir}/t")}
     for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
-        left = [pid for pid, p in processes().items() if entry in p.env.split(b"\0")]
+        left = [pid for pid, p in processes().items() if entries.intersection(p.env.split(b"\0"))]
         if not left:
             return
         for pid in left:
@@ -149,6 +157,20 @@ def checkouts_in(path: str) -> list[str]:
             out.append(folder)
         dirs[:] = [d for d in dirs if d != ".git"]
     return out
+
+
+def work_in_scratch(path: str) -> str | None:
+    """A worktree, or a clone of some remote, with unsaved work in a folder for temporary files. A repo without a remote is
+    test data there. When git cannot tell: work. So is a worktree without its clone, because a restart empties /tmp.
+    Not seen: a bare clone without a worktree. It has no remote-tracking refs, so each one would look like unsaved work."""
+    def is_work(checkout: str) -> bool:
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", checkout, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S)
+        if not os.path.isdir(os.path.join(checkout, ".git")):
+            return bool(git("rev-parse", "--git-dir").returncode) or unsaved(checkout)
+        remotes = git("remote")
+        return bool(remotes.returncode or remotes.stdout) and unsaved(checkout)
+    return next(filter(is_work, checkouts_in(path)), None)
 
 
 def save_work(work: str, card: str) -> bool:
@@ -394,6 +416,10 @@ def sweep(root: str) -> list[str]:
 
     def drop(path: str, card: str = "-", clone: bool = True) -> None:
         try:
+            # Only t.*, RUNNER_TEMP on disk. A daemon folder (d.*) never stays: its database holds the broker token.
+            if not clone and os.path.basename(path).startswith("t.") and (own_work := work_in_scratch(path)):
+                say(f"WARN: {path} stays: {own_work} can have unsaved work")
+                return
             if clone and os.path.exists(os.path.join(path, "omp.pid")):
                 if not os.environ.get("MC_MAC_SCRUB"):  # its work and its session log can hold the token
                     say(f"WARN: {path} stays: this run has no broker token to look for in it")
@@ -424,12 +450,41 @@ def sweep(root: str) -> list[str]:
         with contextlib.suppress(OSError):
             if last_change(path) < min(oldest, time.time() - GRACE_S):
                 name = re.fullmatch(r"(.+)-\d+-\d{10}", os.path.basename(path))  # an older worker: <card>-<pid>-<time>
-                if not name and (own_work := next(filter(unsaved, checkouts_in(path)), None)):
+                # A daemon folder without `owner`: the end of its run was killed while it removed the folder.
+                daemon = re.fullmatch(r"d\.[A-Za-z0-9]{6}", os.path.basename(path))
+                if not name and not daemon and (own_work := next(filter(unsaved, checkouts_in(path)), None)):
                     say(f"WARN: {path} stays: {own_work} has work that is on no remote")
                     trim_unused(path)
                     continue
                 drop(path, name.group(1) if name else "-")
     return gone
+
+
+def files_in(path: str) -> int:
+    """How many files of the file system of its parent `path` is. A tmpfs counts each hard link as one. A mount point is
+    one file, and what is mounted there is none."""
+    def same_fs(folder: str) -> bool:
+        with contextlib.suppress(OSError):  # it went away, or is a mount of another user
+            return os.lstat(folder).st_dev == device
+        return False
+
+    device = os.lstat(os.path.dirname(path)).st_dev
+    if os.path.islink(path) or not os.path.isdir(path) or not same_fs(path):
+        return 1
+    count = 1
+    for folder, dirs, files in os.walk(path):
+        count += len(dirs) + len(files)
+        dirs[:] = [d for d in dirs if same_fs(os.path.join(folder, d))]
+    return count
+
+
+def tell_low_files(folder: str) -> None:
+    """Name the largest entries of `folder` when its file system has room for few more files."""
+    fs = os.statvfs(folder)
+    if not fs.f_files or fs.f_favail >= LOW_FILES:  # 0: no limit (btrfs)
+        return
+    sizes = sorted(((files_in(os.path.join(folder, n)), n) for n in os.listdir(folder)), reverse=True)
+    say(f"{folder} has room for {fs.f_favail:,} more files; most are in " + ", ".join(f"{n} ({size:,})" for size, n in sizes[:6]))
 
 
 def main(argv: list[str]) -> int:
@@ -443,16 +498,23 @@ def main(argv: list[str]) -> int:
                 time.sleep(1)
             trim(work)
         return 0
-    root = os.path.realpath(argv[0])
-    with open(os.path.join(root, LOCK), "w") as lock:
+    gone, failed = [], 0
+    for root in filter(os.path.isdir, map(os.path.realpath, argv)):
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return 0  # another run sweeps now
-        gone = sweep(root)
+            with open(os.path.join(root, LOCK), "w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue  # another run sweeps now
+                gone += sweep(root)
+        except OSError as e:  # the other root can still be swept
+            say(f"WARN: {root} is not swept: {e}")
+            failed = 1
     if gone:
         say(f"removed {len(gone)} left-over entries: {' '.join(gone)}"[:1500])
-    return 0
+    with contextlib.suppress(OSError):
+        tell_low_files(os.path.dirname(os.path.realpath(argv[0])))
+    return failed
 
 
 if __name__ == "__main__":

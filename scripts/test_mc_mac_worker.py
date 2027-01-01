@@ -70,7 +70,7 @@ p = plan.get(model) or plan["*"]
 with open(os.environ["FAKE_PLAN"] + ".calls", "a") as f:
     head = subprocess.run(["git", "log", "--format=%s"], capture_output=True, text=True).stdout.splitlines()
     f.write(json.dumps({"model": model, "prompt": a[-1], "log": head, "files": sorted(os.listdir(".")), "broker": broker, "argv": a,
-                        "daemon": os.environ["OMP_DAEMON_DIR"], "helper": helper.pid}) + "\\n")
+                        "daemon": os.environ["OMP_DAEMON_DIR"], "helper": helper.pid, "scratch": os.environ.get("RUNNER_TEMP")}) + "\\n")
 rows, used = [{"type": "model_change", "model": model}], model
 if p.get("to"):
     used = p["to"]
@@ -182,12 +182,12 @@ class MacWorkerStops(unittest.TestCase):
                       mock.patch.object(mc_mac, "MAC_OFF_FLAG", os.path.join(self.state, "mac-overflow.off"))):
             patch.start()
             self.addCleanup(patch.stop)
-        for name in ("OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"):  # set when the tests run in a job on omarchy-mac
+        for name in ("OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN", "RUNNER_TEMP"):  # set when the tests run in a job on omarchy-mac
             os.environ.pop(name, None)  # patch.dict puts them back
         self.git("commit", "-q", "--allow-empty", "-m", "init")
         self.mw = load("mc-mac-worker")
         self.mac = self.p("mac")  # never the real /tmp/mc-mac-worker: on omarchy-mac other jobs live there
-        for name, val in (("MAC_TMP", self.mac), ("MC_BIN", self.p("bin", "mc")), ("MC_SPAWN_BIN", self.p("mc-spawn")),
+        for name, val in (("MAC_TMP", self.mac), ("MC_BIN", self.p("bin", "mc")), ("MC_SPAWN_BIN", self.p("mc-spawn")), ("SCRATCH_MIN_GB", 0),
                           ("POST_URL", "http://127.0.0.1:1/post")):
             patch = mock.patch.object(self.mw, name, val, create=True)  # create: the old worker had none of them
             patch.start()
@@ -996,7 +996,7 @@ class MacWorkerStops(unittest.TestCase):
         self.assertTrue(os.path.exists(f"/proc/{helper}"))
         out = self.next_run()
         self.assertEqual(self.left(), [])
-        self.assertIn("sweep: removed 2 left-over entries", out)
+        self.assertIn("sweep: removed 3 left-over entries", out)
         with contextlib.suppress(OSError), open(f"/proc/{helper}/environ", "rb") as f:
             self.assertNotIn(TOKEN.encode(), f.read(), "its helper is stopped")
         held = [p for p, body in self.every_file(self.p("home")) if TOKEN.encode() in body]
@@ -1021,7 +1021,7 @@ class MacWorkerStops(unittest.TestCase):
         with mock.patch.object(self.mw, "_ssh_script", ssh):
             out = self.next_run("--sweep")
         self.assertEqual(self.left(), ["live-1-1"])
-        self.assertIn("sweep: removed 2 left-over entries", out)
+        self.assertIn("sweep: removed 3 left-over entries", out)
         self.assertRegex(out, r"sweep: exit code 0; free space in /tmp: \S+ before, \S+ after")
         self.assertEqual(len(self.rescue_branches()), 1, "the unfinished work is on the rig")
         (script, port), = scripts
@@ -1517,6 +1517,152 @@ exec {shutil.which("git")} "$@"
                 self.assertIn("WARN: the sweep of old folders failed", out.getvalue())
                 self.assertEqual(self.git("log", "-1", "--format=%s", "ws/job"), "feat: first part\n")
                 self.assertEqual(self.left(), [])
+
+    # ---- card mac-tmp-inodes-test-postgres ----
+    def disk(self):
+        folder = self.p("home", ".cache", "mc-mac")
+        return sorted(n for n in os.listdir(folder) if n != mc_mac_sweep.LOCK) if os.path.isdir(folder) else []
+
+    DATABASE = ["bash", "-c", 'mkdir -p "$RUNNER_TEMP/pg/base" && echo x > "$RUNNER_TEMP/pg/base/1" && ls -d "$RUNNER_TEMP/pg/base/1"; '
+                              'cat "$RUNNER_TEMP/../owner"']
+
+    def test_test_databases_of_a_job_go_to_disk_and_away_at_its_end(self):
+        """Two jobs crashed in the same second: each test run put 80,000 files of a Postgres in /tmp, which is memory."""
+        self.run_worker({"*": {"receipt": True, "run": [self.DATABASE]}})
+        scratch, inner = os.path.split(self.calls[0]["scratch"])
+        self.assertEqual(inner, "t")
+        self.assertEqual(os.path.dirname(scratch), self.p("home", ".cache", "mc-mac"))
+        self.assertLess(len(os.path.basename(scratch)), 10, "a database has its socket there: 107 bytes at most")
+        with open(self.p("plan.json.run"), encoding="utf-8") as f:
+            said = f.read()
+        self.assertIn(f"{scratch}/t/pg/base/1\n", said)
+        self.assertRegex(said, rf"(?m)^\d+ \d+ {self.mac}/c1-\S+ c1$")
+        self.assertIn("$RUNNER_TEMP", self.calls[0]["prompt"])
+        self.assertEqual((self.disk(), self.left()), ([], []))
+        self.run_that_cannot_push(commit=True)
+        self.next_run("--sweep")
+        self.assertEqual(len(self.left()), 1, "the work stays")
+        self.assertEqual(self.disk(), [], "the databases do not")
+
+    def test_databases_of_a_killed_run_go_away_also_after_a_restart(self):
+        self.killed_run(early=[self.DATABASE, ["bash", "-c", 'rm -rf "$RUNNER_TEMP"/*']])
+        scratch, = self.disk()
+        live = subprocess.Popen(["sleep", "60"], env={**os.environ, "RUNNER_TEMP": self.p("home/.cache/mc-mac", scratch, "t")})
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        self.end_processes()
+        shutil.rmtree(self.mac)  # a restart of the Mac empties /tmp
+        me = mc_mac_sweep.processes()[os.getpid()]
+        os.makedirs(self.p("home/.cache/mc-mac/t.live"))
+        self.write("home/.cache/mc-mac/t.live/owner", f"{os.getpid()} {me.start} {self.mac}/live-1-1 c2\n")
+        self.assertIn(f"sweep: removed 1 left-over entries: {scratch}", self.next_run("--sweep"))
+        self.assertEqual(self.disk(), ["t.live"], "a live job keeps its databases")
+        self.assertIsNotNone(live.wait(5), "a database that still ran is stopped")
+
+    def test_worktree_or_clone_between_the_databases_is_not_lost(self):
+        made = {"worktree": ("git worktree add -q -b wt $RUNNER_TEMP/in; echo 1 > $RUNNER_TEMP/in/new", True),
+                "clone": ("git clone -q $(git remote get-url origin) $RUNNER_TEMP/in; echo 1 > $RUNNER_TEMP/in/new", True),
+                "damaged clone": ("git clone -q $(git remote get-url origin) $RUNNER_TEMP/in; echo [ > $RUNNER_TEMP/in/.git/config", True),
+                "clean worktree": ("git worktree add -q -b wt $RUNNER_TEMP/in", True),  # its clone goes, then nobody can tell
+                "clean clone": ("git clone -q $(git remote get-url origin) $RUNNER_TEMP/in", False),
+                "worktree of a bare clone": ("git clone -q --bare $(git remote get-url origin) $RUNNER_TEMP/b; "
+                                             "git -C $RUNNER_TEMP/b worktree add -q -b wt $RUNNER_TEMP/in", True),
+                "bare clone": ("git clone -q --bare $(git remote get-url origin) $RUNNER_TEMP/b", False),  # a known limit: plan.md
+                "repo of a test": ("git init -q $RUNNER_TEMP/in; echo 1 > $RUNNER_TEMP/in/new", False)}
+        for name, (cmd, stays) in made.items():
+            with self.subTest(name):
+                self.killed_run(early=[["bash", "-c", cmd]])
+                self.end_processes()
+                for _ in range(2):
+                    out = self.next_run("--sweep")
+                    self.assertEqual(len(self.disk()), int(stays), out)
+                    self.assertEqual("can have unsaved work" in out, stays)
+                self.assertEqual(len(self.left()), int(name == "worktree"), "its clone stays with it")
+                for root in (self.mac, self.p("home", ".cache", "mc-mac")):
+                    shutil.rmtree(root)
+        self.run_that_cannot_push(commit=True, early=[["bash", "-c", made["worktree"][0]]])
+        self.next_run("--sweep")
+        self.assertEqual((len(self.left()), len(self.disk())), (1, 1), "the end of a run that keeps its work")
+        shutil.rmtree(self.mac)  # a restart
+        self.next_run("--sweep")
+        self.assertEqual(len(self.disk()), 1, "the only copy of the open file")
+
+    def test_problem_with_one_root_does_not_hold_back_the_other(self):
+        self.killed_run()
+        self.end_processes()
+        os.makedirs(os.path.join(self.mac, mc_mac_sweep.LOCK + "x"))
+        os.rename(os.path.join(self.mac, mc_mac_sweep.LOCK), os.path.join(self.mac, mc_mac_sweep.LOCK + "y"))
+        os.rename(os.path.join(self.mac, mc_mac_sweep.LOCK + "x"), os.path.join(self.mac, mc_mac_sweep.LOCK))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mc_mac_sweep.main([self.mac, self.p("home", ".cache", "mc-mac")]), 1)
+        self.assertEqual(self.disk(), [])
+        self.assertIn(f"WARN: {self.mac} is not swept", out.getvalue())
+        self.assertIn("removed 1 left-over entries: t.", out.getvalue())
+
+    def test_job_runs_without_room_on_disk(self):
+        out = io.StringIO()
+        with mock.patch.object(self.mw, "SCRATCH_MIN_GB", 10**7), mock.patch.dict(os.environ, RUNNER_TEMP="/nonexistent"), \
+                contextlib.redirect_stdout(out):
+            self.run_worker({"*": {"receipt": True}})
+        self.assertEqual(self.calls[0]["scratch"], self.calls[0]["daemon"] + "/t", "`rm -rf $RUNNER_TEMP/*` must never mean /*")
+        self.assertEqual(self.left(), [])
+        self.assertIn("WARN: no folder on disk for test databases", out.getvalue())
+        self.assertEqual(self.disk(), [])
+
+    def test_daemon_folder_of_a_killed_run_goes_away_also_with_a_clone_in_it(self):
+        """With a full disk RUNNER_TEMP is in the daemon folder, and the database there holds the broker token."""
+        with mock.patch.object(self.mw, "SCRATCH_MIN_GB", 10**7):
+            self.killed_run(early=[["bash", "-c", "git clone -q $(git remote get-url origin) $RUNNER_TEMP/in; echo 1 > $RUNNER_TEMP/in/new"]])
+        self.end_processes()
+        folder, = (n for n in self.left() if n.startswith("d."))
+        self.assertTrue(os.path.exists(os.path.join(self.mac, folder, "t", "in", "new")))
+        out = self.next_run("--sweep")
+        self.assertEqual(self.left(), [], out)
+        self.assertNotIn("can have unsaved work", out)
+
+    def test_half_removed_daemon_folder_without_owner_goes_away(self):
+        """A kill during its removal can take `owner` first; the clone and the token database are then still there."""
+        for name in ("d.aB3xYz", "d.other-name"):
+            subprocess.run(["git", "clone", "-q", self.repo, os.path.join(self.mac, name, "t", "in")], check=True)
+            self.write(f"mac/{name}/t/in/new", "1")
+        time.sleep(0.1)
+        out = io.StringIO()
+        with mock.patch.object(mc_mac_sweep, "GRACE_S", 0), contextlib.redirect_stdout(out):
+            self.assertEqual(mc_mac_sweep.sweep(self.mac), ["d.aB3xYz"])
+        self.assertEqual(self.left(), ["d.other-name"], "only a name that mc-mac-worker makes")
+
+    def test_sweep_names_the_largest_folders_when_files_run_low(self):
+        """Most files in /tmp of the Mac were not from mc-mac-worker, and no log said so."""
+        os.makedirs(self.p("many", "in"))
+        for n in range(30):
+            self.write(f"many/in/{n}", "")
+        os.symlink(self.p("many"), self.p("a-link"))
+        os.makedirs(self.mac)
+        for total, free, low in ((1_048_576, 54_321, True), (1_048_576, mc_mac_sweep.LOW_FILES, False), (0, 0, False)):
+            out = io.StringIO()
+            with mock.patch.object(mc_mac_sweep.os, "statvfs", return_value=mock.Mock(f_files=total, f_favail=free)), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(mc_mac_sweep.main([self.mac, self.p("none")]), 0)
+            self.assertEqual("has room for 54,321 more files; most are in " in out.getvalue(), low, out.getvalue())
+            self.assertEqual("many (32)" in out.getvalue(), low)
+            self.assertNotIn("a-link (32)", out.getvalue())
+
+    def test_files_of_another_file_system_do_not_count(self):
+        """A mount below /tmp uses no file of /tmp, so its name in the log would point to the wrong folder."""
+        os.makedirs(self.p("many", "mount", "deep"))
+        for name in ("many/a", "many/mount/deep/b", "many/mount/c"):
+            self.write(name, "")
+        lstat = os.lstat
+
+        def mounted(path, **kw):
+            st = lstat(path, **kw)
+            return os.stat_result((*st[:2], st.st_dev + 1, *st[3:])) if "/many/mount" in os.fspath(path) else st
+
+        self.assertEqual(mc_mac_sweep.files_in(self.p("many")), 6)
+        with mock.patch.object(mc_mac_sweep.os, "lstat", mounted):
+            self.assertEqual(mc_mac_sweep.files_in(self.p("many")), 3, "the folder, a and the mount point")
+            self.assertEqual(mc_mac_sweep.files_in(self.p("many", "mount")), 1, "an entry of /tmp that is a mount point")
 
     def test_reused_process_number_is_not_the_owner(self):
         mine = mc_mac_sweep.processes()[os.getpid()]
