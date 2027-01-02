@@ -54,6 +54,7 @@ Saved-copy links (card ux-stable-threads-links, owner 2026-11-12): after the del
 import glob, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+from discord_net import NetRetry  # noqa: E402
 
 HOME = os.path.expanduser("~")
 args = sys.argv[1:]
@@ -576,13 +577,18 @@ def main():
         if k.endswith("ChannelId") and isinstance(v, str): keep.add(v)
         if k.endswith("ChannelIds") and isinstance(v, list): keep.update(x for x in v if isinstance(x, str))
 
+    net = NetRetry()
+
     def api(path, method="GET", body=None):
         for _ in range(6):
             req = urllib.request.Request("https://discord.com/api/v10" + path, method=method,
                                          data=json.dumps(body).encode() if body is not None else None,
                                          headers={"Authorization": "Bot " + token, "User-Agent": "DiscordBot (omp, 1)", "Content-Type": "application/json"})
             try:
-                b = urllib.request.urlopen(req, timeout=30).read()
+                def send(): return urllib.request.urlopen(req, timeout=30).read()
+                # Only reads wait for the network. A late DELETE or move would act on old safety checks (live pane, new
+                # message not in the saved copy, channel moved into the category); the next hourly run checks again.
+                b = net.call(send) if method == "GET" else send()
                 return json.loads(b) if b else {}
             except urllib.error.HTTPError as e:
                 if e.code == 429:
@@ -658,6 +664,7 @@ def main():
                 r["delete"], r["reason"] = False, not_oldest if DROP_OLDEST else f"next run: this one already took {DROP_MAX} channels (never more per sweep)"; continue
             if DROP_OLDEST and fails >= 2 * DROP_OLDEST:
                 r["delete"], r["reason"] = False, "server-full sweep stopped after repeated failures"; continue
+            net_left = net.left
             try: copy = safety_copy(api, r["id"], r["name"], active)
             except urllib.error.HTTPError as e:
                 fails += 1
@@ -668,6 +675,8 @@ def main():
                 r["delete"], r["reason"] = False, f"safety copy failed ({e})"; continue
             if copy is None:
                 print(f"skip #{r['name']}: already gone (404)"); r["delete"], r["reason"] = False, "already gone (404)"; continue
+            if net.left < net_left:  # only a network fault lowers it
+                r["delete"], r["reason"] = False, "network fault during the safety copy: a message posted in the wait could be missing; next run"; continue
             if r["reason"] == EMPTY_REASON and (copy["messages"] or copy["threads"]):
                 r["delete"], r["reason"] = False, "no OMP session log on disk (channel has messages)"; continue
             # Review 2026-11-07: open work may point at a THREAD of the channel (card link, ask menu, queued job, keep list,

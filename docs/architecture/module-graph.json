@@ -8006,10 +8006,10 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 101,
-    "totalLines": 85095,
-    "edgeCount": 284,
-    "topLevelEdgeCount": 209,
+    "moduleCount": 102,
+    "totalLines": 85149,
+    "edgeCount": 286,
+    "topLevelEdgeCount": 211,
     "lazyEdgeCount": 75,
     "topLevelCycles": [],
     "lazyCycles": [
@@ -8180,7 +8180,7 @@
       },
       {
         "path": "scripts/purge-archive.py",
-        "lines": 797
+        "lines": 806
       },
       {
         "path": "kit/bin/auth-pane",

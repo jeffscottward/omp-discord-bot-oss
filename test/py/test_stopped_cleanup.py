@@ -135,3 +135,45 @@ except RuntimeError as e:
     exhausted = "rate limited: /always-429" in str(e)
 assert exhausted and len(exhaust_sleeps) == 8, (exhausted, exhaust_sleeps)
 print("ok delete_pairs")
+
+# Network faults (2027-01-02: DNS on the rig failed for under a minute and the hourly run failed at once)
+import http.client, socket
+def dns_down(): return urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+def net_api(faults, took=0):
+    """api whose first calls raise `faults`; each failed attempt takes `took` s. Returns (api, tries, waits)."""
+    t, tries, waits = {"now": 0.0}, [], []
+    def opener(req, timeout=30):
+        tries.append(req.get_method())
+        if len(tries) <= len(faults):
+            t["now"] += took
+            raise faults[len(tries) - 1]
+        return io.BytesIO(b'{"ok": true}')
+    return sc.make_api("tok", urlopen=opener, sleep=waits.append, clock=lambda: t["now"]), tries, waits
+
+# the incident: a lookup that takes 47 s to fail, then DNS is back
+a, tries, waits = net_api([dns_down()], took=47)
+assert a("/guilds/1/channels") == {"ok": True} and waits == [5], (tries, waits)
+# a dropped connection is retried for GET and DELETE; POST only when it was never sent
+for fault in (ConnectionResetError(104, "reset"), TimeoutError("timed out"), http.client.IncompleteRead(b"")):
+    for method in ("GET", "DELETE"):
+        a, tries, waits = net_api([fault])
+        assert a("/x", method) == {"ok": True} and len(tries) == 2, (fault, method)
+    a, tries, waits = net_api([fault])
+    try: a("/x", "POST", {"content": "c"}); raise SystemExit("a POST that may have arrived was repeated")
+    except type(fault): assert tries == ["POST"] and waits == [], (tries, waits)
+a, tries, waits = net_api([dns_down()])
+assert a("/x", "POST", {"content": "c"}) == {"ok": True} and len(tries) == 2
+# a long outage still fails, and the budget is shared by all calls of the run
+a, tries, waits = net_api([dns_down() for _ in range(50)], took=47)
+for _ in range(3):
+    try: a("/x"); raise SystemExit("a long outage must raise")
+    except urllib.error.URLError: pass
+assert len(tries) * 47 + sum(waits) < 400 and waits == [5, 10, 20], (tries, waits)
+a, tries, waits = net_api([dns_down() for _ in range(50)])
+try: a("/x"); raise SystemExit("a long outage must raise")
+except urllib.error.URLError: assert waits == [5, 10, 20, 40, 60] and len(tries) == 6, (tries, waits)
+# HTTP errors are not network faults: one try
+a, tries, waits = net_api([make_http_err(500, b"oops")])
+try: a("/x"); raise SystemExit("HTTP 500 must raise")
+except sc.DiscordAPIError as e: assert e.status == 500 and len(tries) == 1 and waits == []
+print("ok network retry")

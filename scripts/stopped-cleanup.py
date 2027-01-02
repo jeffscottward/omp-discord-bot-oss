@@ -8,6 +8,9 @@ State: ~/.local/state/omp-discord/stopped-cleanup-state.json (consecutive failur
 import json, os, re, sys, time, urllib.request, urllib.error
 from datetime import datetime
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from discord_net import NetRetry  # noqa: E402
+
 HOME = os.path.expanduser("~")
 BOT_ID = "1450000000046137344"
 CHIEF_CHANNEL_ID = "1450000000054525952"
@@ -49,7 +52,9 @@ def parse_discord_error(raw):
     return None, "", text
 
 
-def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep):
+def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
+    net = NetRetry(sleep, clock)
+
     def api(path, method="GET", body=None):
         for _ in range(8):
             req = urllib.request.Request(
@@ -63,8 +68,10 @@ def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep):
                 },
             )
             try:
-                with urlopen(req, timeout=30) as resp:
-                    b = resp.read()
+                def fetch():
+                    with urlopen(req, timeout=30) as resp:
+                        return resp.read()
+                b = net.call(fetch, method)
                 return json.loads(b) if b else {}
             except urllib.error.HTTPError as e:
                 try:

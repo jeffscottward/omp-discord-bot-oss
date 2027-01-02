@@ -415,3 +415,80 @@ print("ok")
 `);
   expect(out.replace(/^skip .*\n/gm, "").trim()).toBe("ok");
 });
+
+// Card unit-omp-discord-cleanup-fix (2027-01-02): DNS on the rig failed for under a minute and the hourly run crashed.
+test("main: a short DNS failure is retried; a long one still fails the run", () => {
+  const home = tempDir("dns-");
+  const out = runPy(home, `
+import socket
+w = lambda p, v: (os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], p)), exist_ok=True), open(os.path.join(os.environ["HOME"], p), "w").write(v if isinstance(v, str) else json.dumps(v)))
+w(".config/omp-discord/bot.env", "DISCORD_TOKEN=x")
+w(".config/omp-discord/config.json", {"guildId": "900000000000000000"})
+w("Documents/reports/web/chief/items.json", {"items": []})
+class R:
+    def read(self): return json.dumps([{"id": "1", "type": 0, "name": "live"}]).encode()
+def run(faults):
+    tries, waits = [], []
+    def urlopen(req, timeout=30):
+        tries.append(1)
+        if len(tries) <= faults: raise urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+        return R()
+    pa.urllib.request.urlopen = urlopen
+    retry = pa.NetRetry
+    pa.NetRetry = lambda: retry(sleep=waits.append)
+    so, se = sys.stdout, sys.stderr; sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+    try: code = pa.main(); text = sys.stdout.getvalue()
+    finally: sys.stdout, sys.stderr = so, se
+    pa.NetRetry = retry
+    return code, text, waits
+code, text, waits = run(1)
+assert code == 0 and "failed" not in text and waits == [5], (code, text, waits)
+code, text, waits = run(99)
+assert code == 1 and "Name or service not known" in text and waits == [5, 10, 20, 40, 60], (code, text, waits)
+print("ok")
+`, ["--relink-saved"]);
+  expect(out.trim()).toBe("ok");
+});
+
+test("main: a channel DELETE that meets a network fault is not repeated; a fault during the safety copy holds the channel", () => {
+  const home = tempDir("dns-delete-");
+  const out = runPy(home, `
+import socket
+w = lambda p, v: (os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], p)), exist_ok=True), open(os.path.join(os.environ["HOME"], p), "w").write(v if isinstance(v, str) else json.dumps(v)))
+cid = sf(NOW - 30 * DAY)
+w(".config/omp-discord/bot.env", "DISCORD_TOKEN=x")
+w(".config/omp-discord/config.json", {"guildId": "900000000000000000", "mirror": {"categories": {"archive": "700"}}})
+w("Documents/reports/web/chief/items.json", {"items": []})
+pa.decide = lambda *a, **k: (True, "test")
+for name, v in (("asks.json", {"sets": []}), ("queue.json", {"jobs": []}), ("agents.json", [{"channelId": cid, "archived": True}])):
+    os.makedirs(pa.BOT, exist_ok=True); json.dump(v, open(os.path.join(pa.BOT, name), "w"))
+calls, waits, copy_faults = [], [], []
+class R:
+    def __init__(self, v): self.v = v
+    def read(self): return json.dumps(self.v).encode()
+def urlopen(req, timeout=30):
+    path = req.full_url.split("/api/v10", 1)[1]; calls.append(req.get_method() + " " + path)
+    if req.get_method() == "DELETE": raise urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+    if path.endswith("/threads/active"): return R({"threads": []})
+    if "/threads/archived/" in path and copy_faults: raise copy_faults.pop()
+    if "/threads/archived/" in path: return R({"threads": [], "has_more": False})
+    if "/messages" in path: return R([])
+    return R([{"id": cid, "type": 0, "name": "old", "parent_id": "700", "last_message_id": cid}])
+pa.urllib.request.urlopen = urlopen
+retry = pa.NetRetry
+pa.NetRetry = lambda: retry(sleep=waits.append)
+so, se = sys.stdout, sys.stderr; sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+try: pa.main()
+except urllib.error.URLError: pass
+finally: sys.stdout, sys.stderr = so, se
+deletes = [c for c in calls if c.startswith("DELETE")]
+assert deletes == ["DELETE /channels/" + cid] and waits == [], (calls, waits)
+calls.clear(); copy_faults.append(ConnectionResetError(104, "reset"))
+sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+try: pa.main()
+finally: sys.stdout, sys.stderr = so, se
+assert waits == [5] and not [c for c in calls if c.startswith("DELETE")], (calls, waits)
+print("ok")
+`);
+  expect(out.trim()).toBe("ok");
+});
