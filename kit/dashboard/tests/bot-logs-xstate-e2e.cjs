@@ -11,7 +11,7 @@ const path = require("path");
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 
-const OUT = process.env.OUT || "/tmp/bot-logs-xstate-e2e";
+const OUT = process.env.OUT || require("node:path").join(require("node:os").tmpdir(), "bot-logs-xstate-e2e");
 fs.mkdirSync(OUT, { recursive: true });
 
 const results = [];

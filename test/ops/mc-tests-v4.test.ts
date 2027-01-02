@@ -1,7 +1,7 @@
 // Card bot-firstmate-tests-v4-runner (plan docs/mc-tests-v4-runner/plan.md): `mc-tests --v4` is the shared
 // runner for the v4 dashboard suites. mc-dashboard scripts/v4-parity.mjs calls it, so these rules must hold.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -110,6 +110,60 @@ describe("mc-tests --v4 (card bot-firstmate-tests-v4-runner)", () => {
     expect(r.out).not.toContain("suite a-e2e.cjs attempt");
     expect(r.out).toMatch(/^FAIL: 1 passed, 1 failed \(v4:b-e2e\.cjs\)$/m);
     expect(records(s).filter((x) => x.name === "b-e2e.cjs")).toHaveLength(2);
+  });
+
+  // Card unit-mc-tests-fix: the rig's /tmp quota was full, so every browser suite failed with EDQUOT.
+  describe("run folder", () => {
+    // The Discord sandbox mounts / read-only; there the runner falls back to /tmp.
+    const writable = (dir: string) => {
+      try {
+        rmSync(mkdtempSync(join(dir, "fmtests-w-")), { recursive: true });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const tmpSuite = `require("node:fs").writeFileSync(process.env.REC, process.env.TMPDIR);`;
+    const runTmp = (extra: Record<string, string>, noWrite = "") => {
+      const s = setup({});
+      writeFileSync(join(s.suites, "a-e2e.cjs"), tmpSuite);
+      const e = env(s);
+      delete e.TMPDIR;
+      if (noWrite) {
+        // A mktemp that cannot write there.
+        const bin = join(s.dir, "bin");
+        mkdirSync(bin);
+        writeFileSync(join(bin, "mktemp"), `#!/bin/sh\ncase "$*" in *${noWrite}/*) exit 1 ;; esac\nPATH=\${PATH#*:} exec mktemp "$@"\n`);
+        chmodSync(join(bin, "mktemp"), 0o755);
+        extra = { PATH: `${bin}:${e.PATH}` };
+      }
+      const r = spawnSync(s.runner, ["--v4", "http://127.0.0.1:1/", "/dev/null"], { env: { ...e, ...extra }, encoding: "utf8", timeout: 60000 });
+      expect(r.stdout + r.stderr).toContain("ok   v4:a-e2e.cjs");
+      const used = readFileSync(s.rec, "utf8");
+      expect(existsSync(used)).toBe(false); // removed when the run ends
+      return used;
+    };
+    test.skipIf(!writable("/var/tmp"))("is on disk (/var/tmp) when TMPDIR is not set", () => {
+      expect(runTmp({})).toMatch(/^\/var\/tmp\/mc-tests\.\w{6}$/);
+    });
+    test("falls back to /tmp when /var/tmp cannot be written", () => {
+      expect(runTmp({}, "/var/tmp")).toMatch(/^\/tmp\/mc-tests\.\w{6}$/);
+    });
+    test("no browser suite writes to a fixed /tmp folder (it must use the run folder)", () => {
+      const dir = join(REPO, "kit/dashboard/tests");
+      // Any quoted path that starts with /tmp, except the last choice of runTmp and the input of the escape test.
+      const allowed = ['path.join("/tmp", prefix)', 'lib.serveFixture({ "/tmp/escape.json": "x" })'];
+      const fixed = readdirSync(dir).filter((f) => {
+        if (!f.endsWith(".cjs")) return false;
+        const src = allowed.reduce((t, a) => t.replace(a, ""), readFileSync(join(dir, f), "utf8"));
+        return /["'`]\/tmp(?![\w-])/.test(src);
+      });
+      expect(fixed).toEqual([]);
+    });
+    test("is in TMPDIR when that is set", () => {
+      const own = mkdtempSync(join(work, "own-"));
+      expect(runTmp({ TMPDIR: own }).startsWith(`${own}/mc-tests.`)).toBe(true);
+    });
   });
 
   test("--out keeps the v4 log and the per-suite screenshot folders", () => {

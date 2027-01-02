@@ -7,7 +7,7 @@
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 const fs = require("fs"), path = require("path");
-const OUT = process.env.OUT || "/tmp/cardwidth";
+const OUT = process.env.OUT || require("node:path").join(require("node:os").tmpdir(), "cardwidth");
 fs.mkdirSync(OUT, {recursive: true});
 const results = [];
 const ok = (name, cond, info) => results.push({name, pass: !!cond, info});

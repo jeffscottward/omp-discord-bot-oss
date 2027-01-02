@@ -125,9 +125,16 @@ if [ "$V4_ONLY" = 0 ]; then LOG="$STATE/last.log"; : > "$LOG"; fi
 # Card test-tmp-leak (2026-11-01): each run left Chrome profiles and Chrome temp files in /tmp (tmpfs inodes).
 # All tests of a run now write temp files into one folder (TMPDIR) that is removed when the run ends.
 # A later run removes a folder left by a killed run after 6 hours.
-TMP_BASE="${TMPDIR:-/tmp}"
-find "$TMP_BASE" -maxdepth 1 -type d -name 'mc-tests.*' -mmin +360 -exec rm -rf {} + 2>/dev/null
-RUN_TMP=$(mktemp -d "$TMP_BASE/mc-tests.XXXXXX") || exit 2
+# Card unit-mc-tests-fix (2027-01-01): without TMPDIR the folder is in /var/tmp (disk). The rig's /tmp is a tmpfs with a
+# quota per user; when other jobs filled it, each Chrome start and fixture copy failed (EDQUOT, errno 122). /tmp is
+# only the fallback. The path stays short: Chrome's lock socket must fit in it (dashboard/tests/lib.cjs runTmp).
+RUN_TMP=""
+if [ -n "${TMPDIR:-}" ]; then TMP_BASES=("$TMPDIR"); else TMP_BASES=(/var/tmp /tmp); fi
+find "${TMP_BASES[@]}" -maxdepth 1 -type d -name 'mc-tests.*' -mmin +360 -exec rm -rf {} + 2>/dev/null
+for TMP_BASE in "${TMP_BASES[@]}"; do
+  RUN_TMP=$(mktemp -d "$TMP_BASE/mc-tests.XXXXXX") && break
+done
+[ -n "$RUN_TMP" ] || exit 2
 export TMPDIR="$RUN_TMP"
 trap 'rm -rf "$RUN_TMP"' EXIT
 # timeout(1) puts itself and the suite (and its Chrome) in a new process group, so a group kill of this script never

@@ -3,7 +3,7 @@
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 const fs = require("fs");
-const SHOTS = process.env.OUT || "/tmp/stsem";
+const SHOTS = process.env.OUT || require("node:path").join(require("node:os").tmpdir(), "stsem");
 const results = [];
 const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
 (async () => {
