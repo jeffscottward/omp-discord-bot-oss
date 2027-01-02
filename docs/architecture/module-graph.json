@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9290
+      "lines": 9293
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -130,7 +130,7 @@
     },
     {
       "path": "src/machines/router.machine.ts",
-      "lines": 694
+      "lines": 695
     },
     {
       "path": "src/jobs/heartbeat.ts",
@@ -182,7 +182,7 @@
     },
     {
       "path": "src/router/stackroute.ts",
-      "lines": 558
+      "lines": 563
     },
     {
       "path": "src/skilleval/suite.ts",
@@ -212,7 +212,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10796
+      "lines": 10799
     },
     "src/ask": {
       "modules": 29,
@@ -220,7 +220,7 @@
     },
     "src/board": {
       "modules": 28,
-      "lines": 10520
+      "lines": 10537
     },
     "src/channels": {
       "modules": 13,
@@ -236,11 +236,11 @@
     },
     "src/jobs": {
       "modules": 26,
-      "lines": 8166
+      "lines": 8302
     },
     "src/machines": {
       "modules": 9,
-      "lines": 4493
+      "lines": 4494
     },
     "src/main": {
       "modules": 13,
@@ -264,7 +264,7 @@
     },
     "src/router": {
       "modules": 11,
-      "lines": 3751
+      "lines": 3756
     },
     "src/runtime": {
       "modules": 5,
@@ -380,7 +380,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9290
+      "lines": 9293
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -452,7 +452,7 @@
       "path": "src/router/stackroute.ts",
       "fanOut": 10,
       "fanIn": 1,
-      "lines": 558
+      "lines": 563
     },
     {
       "path": "src/board/needsyou.ts",
@@ -1288,7 +1288,7 @@
     {
       "path": "src/board/savedmap.ts",
       "cluster": "src/board",
-      "lines": 144,
+      "lines": 161,
       "imports": [
         "src/core/effect-runtime.ts",
         "src/jobs/ompsession.ts"
@@ -2120,7 +2120,7 @@
     {
       "path": "src/jobs/jobmatch.ts",
       "cluster": "src/jobs",
-      "lines": 167,
+      "lines": 178,
       "imports": [
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
@@ -2153,7 +2153,7 @@
     {
       "path": "src/jobs/jobroutemenu.ts",
       "cluster": "src/jobs",
-      "lines": 128,
+      "lines": 253,
       "imports": [
         "src/ask/stalebutton.ts",
         "src/board/savedmap.ts",
@@ -2454,7 +2454,7 @@
     {
       "path": "src/machines/router.machine.ts",
       "cluster": "src/machines",
-      "lines": 694,
+      "lines": 695,
       "imports": [],
       "importedBy": [
         "src/machines/registry.ts",
@@ -2474,7 +2474,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9290,
+      "lines": 9293,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -3672,7 +3672,7 @@
     {
       "path": "src/router/stackroute.ts",
       "cluster": "src/router",
-      "lines": 558,
+      "lines": 563,
       "imports": [
         "src/board/masterqueue.ts",
         "src/channels/mcsystem.ts",

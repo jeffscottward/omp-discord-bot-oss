@@ -13,20 +13,20 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10796 |
+| `src` | 5 | 10799 |
 | `src/ask` | 29 | 9019 |
-| `src/board` | 28 | 10520 |
+| `src/board` | 28 | 10537 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
 | `src/format` | 21 | 5891 |
-| `src/jobs` | 26 | 8166 |
-| `src/machines` | 9 | 4493 |
+| `src/jobs` | 26 | 8302 |
+| `src/machines` | 9 | 4494 |
 | `src/main` | 13 | 3128 |
 | `src/mirror` | 12 | 3663 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2820 |
-| `src/router` | 11 | 3751 |
+| `src/router` | 11 | 3756 |
 | `src/runtime` | 5 | 2053 |
 | `src/security` | 13 | 2716 |
 | `src/skilleval` | 8 | 3625 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9290 |
+| `src/main.ts` | 149 | 0 | 9293 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1876 |
 | `src/http.ts` | 16 | 3 | 765 |
@@ -72,7 +72,7 @@ None (0 strongly connected components of size > 1).
 | `src/board/masterqueue.ts` | 10 | 6 | 723 |
 | `src/main/board-helpers.ts` | 10 | 2 | 390 |
 | `src/main/owner-questions.ts` | 10 | 1 | 343 |
-| `src/router/stackroute.ts` | 10 | 1 | 558 |
+| `src/router/stackroute.ts` | 10 | 1 | 563 |
 | `src/board/needsyou.ts` | 9 | 13 | 1032 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9290 |
+| `src/main.ts` | 9293 |
 | `src/mirror/mirror.ts` | 1876 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
@@ -111,7 +111,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/effect-runtime.ts` | 743 |
 | `src/jobs/queue.ts` | 731 |
 | `src/board/masterqueue.ts` | 723 |
-| `src/machines/router.machine.ts` | 694 |
+| `src/machines/router.machine.ts` | 695 |
 | `src/jobs/heartbeat.ts` | 659 |
 | `src/format/reportwidgets.ts` | 641 |
 | `src/skilleval/grader.ts` | 639 |
@@ -124,7 +124,7 @@ None (0 strongly connected components of size > 1).
 | `src/security/secretdrop.ts` | 593 |
 | `src/config.ts` | 589 |
 | `src/ask/askgate.ts` | 586 |
-| `src/router/stackroute.ts` | 558 |
+| `src/router/stackroute.ts` | 563 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/main/card-ask.ts` | 551 |
 | `src/format/links.ts` | 546 |

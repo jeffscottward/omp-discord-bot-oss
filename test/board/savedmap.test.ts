@@ -57,6 +57,36 @@ describe("SavedMap", () => {
     await expect(down.recall("1")).rejects.toThrow("503");
     expect(down.knows("1")).toBe(true);
   });
+  test("patch adds fields and keeps the age; it does not bring a deleted entry back", async () => {
+    let now = 1000;
+    const a = open({ now: () => now });
+    a.set("1", { msg: msg("11"), text: "a" });
+    now = 2000;
+    a.patch("1", { text: "b" });
+    a.patch("2", { text: "c" });
+    expect(a.get("1")?.text).toBe("b");
+    const after = open({ now: () => now });
+    expect([after.olderThan(0), (await after.recall("1"))?.text]).toEqual([[["1", 1000]], "b"]);
+    const gate = Promise.withResolvers<Message>();
+    const slow = open({ now: () => now, fetch: () => gate.promise });
+    const e = slow.recall("1");
+    slow.patch("1", { text: "during the fetch" });
+    gate.resolve(msg("11"));
+    expect([(await e)?.text, slow.get("1")?.text]).toEqual(["during the fetch", "during the fetch"]);
+  });
+  test("olderThan: the entries from that age on, the oldest first, also after a restart", () => {
+    let now = 1000;
+    const a = open({ now: () => now });
+    a.set("1", { msg: msg("11"), text: "a" });
+    now = 1500;
+    a.set("2", { msg: msg("12"), text: "b" });
+    now = 2000;
+    for (const m of [a, open({ now: () => now })]) {
+      expect(m.olderThan(1001)).toEqual([]);
+      expect(m.olderThan(1000)).toEqual([["1", 1000]]);
+      expect(m.olderThan(0)).toEqual([["1", 1000], ["2", 1500]]);
+    }
+  });
   test("take: the entry leaves after the work; a failure keeps it; a second tap meanwhile does nothing", async () => {
     open().set("1", { msg: msg("11"), text: "a" });
     const after = open();

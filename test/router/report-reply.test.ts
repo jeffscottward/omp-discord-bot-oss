@@ -271,3 +271,13 @@ describe("replyTargetOf reads the replied-to Discord message", () => {
     expect(cardForMirroredPane(null, "wB:p2")).toBeUndefined();
   });
 });
+
+test("routedAfter: a route after the time counts, an older one does not, also after a restart", () => {
+  const { router, dir } = makeRouter();
+  router.remember(["owner-1"], "trading");
+  for (const r of [router, makeRouter(dir).router]) {
+    expect(r.routedAfter("owner-1", Date.now() - 60_000)).toBe(true);
+    expect(r.routedAfter("owner-1", Date.now() + 60_000)).toBe(false);
+    expect(r.routedAfter("owner-2", 0)).toBe(false);
+  }
+});

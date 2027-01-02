@@ -216,6 +216,10 @@ export class StackRouter {
     }
     saveRouterState(this.opts.stateFile, this.st);
   }
+  /** True: this message was routed after `at` (also before a restart). */
+  routedAfter(id: string, at: number): boolean {
+    return (this.st.msgs[id]?.at ?? 0) > at;
+  }
   /** Texts Chief itself posted (answers, run notices): a reply to one is never taken for a reply to a report. */
   keep(ids: string[]): void {
     if (!ids.length) return;
@@ -348,8 +352,9 @@ export class StackRouter {
     // Card mc-clean-channel: `post` writes a complete copy (src/copypost.ts) so the Chief original can be deleted.
     const copy = post ? await post(t) : await t.send({ content: `📨 **From Chief** · [source](<${msg.url}>)\n${body || "(attachment)"}`, ...QUIET });
     const copyUrl = messageLink(this.opts.guildId, t.id, copy.id);
+    this.remember([msg.id, copy.id], s.name); // before the next wait: after a crash, routedAfter() knows that the copy exists
     const note = await msg.reply({ content: routeNote(s, d, "queued", copyUrl), ...QUIET }).catch(() => null);
-    this.remember([msg.id, note?.id, copy.id], s.name);
+    if (note) this.remember([note.id], s.name);
     this.routed.set(copy.id, { decision: d, note: note ?? undefined, sourceUrl: msg.url, copyUrl });
     return copy;
   }

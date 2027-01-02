@@ -82,7 +82,8 @@ export type RouterMachineEvent =
   | { type: "RULE_NO_MATCH"; isFinancial?: boolean }
   | { type: "FINANCIAL_BLOCKED_TO_STACK"; stack?: string }
   | { type: "FINANCIAL_PASS" }
-  | { type: "OPEN_JOB_MATCHED"; jobChannelId?: string; stack?: string }
+  /** `kind` "unsure": a menu asks the owner; the message is not in that job. */
+  | { type: "OPEN_JOB_MATCHED"; jobChannelId?: string; stack?: string; kind?: "match" | "unsure" }
   | { type: "OPEN_JOB_NO_MATCH" }
   | { type: "CLAUDE_JUDGE_CONFIDENT"; stack?: string; confidence?: number }
   | { type: "CLAUDE_JUDGE_UNCERTAIN"; confidence?: number; reason?: string }

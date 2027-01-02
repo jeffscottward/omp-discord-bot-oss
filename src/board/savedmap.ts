@@ -62,6 +62,16 @@ export class SavedMap<V extends { msg: Message }> extends Map<string, V> {
     return this;
   }
 
+  /** Add plain fields (no Discord messages) to an entry that is still there. Its save time stays. */
+  patch(key: string, fields: Partial<V>): void {
+    const saved = this.disk.get(key);
+    if (!saved) return;
+    Object.assign(saved.value, fields);
+    const live = this.get(key);
+    if (live) Object.assign(live, fields);
+    this.write();
+  }
+
   override delete(key: string): boolean {
     const known = super.delete(key);
     const saved = this.disk.delete(key);
@@ -74,11 +84,12 @@ export class SavedMap<V extends { msg: Message }> extends Map<string, V> {
     const live = this.get(key);
     const saved = this.disk.get(key);
     if (!saved || (live && this.now() - saved.at < FILE_LINKS_MS)) return live;
-    const value: Record<string, unknown> = { ...saved.value };
-    for (const [k, v] of Object.entries(value)) {
+    const messages: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(saved.value)) {
       const ref = messageRef(v);
-      if (ref) value[k] = (await this.d.fetchMessage(...ref)) ?? undefined;
+      if (ref) messages[k] = (await this.d.fetchMessage(...ref)) ?? undefined;
     }
+    const value: Record<string, unknown> = { ...saved.value, ...messages }; // after the fetch: patch() can run during it
     const msg = value.msg as Message | undefined;
     if (!msg) {
       super.delete(key); // the file keeps its text for peek()
@@ -116,6 +127,12 @@ export class SavedMap<V extends { msg: Message }> extends Map<string, V> {
       if (this.has(key) || messageRef(e.value.msg)?.[0] !== channelId) continue;
       if (!(await this.recall(key))) this.delete(key);
     }
+  }
+
+  /** Key and save time of each entry that is at least `ms` old, also from before a restart; the oldest is first. */
+  olderThan(ms: number): [key: string, at: number][] {
+    const last = this.now() - ms;
+    return [...this.disk].flatMap(([key, e]): [string, number][] => (e.at <= last ? [[key, e.at]] : []));
   }
 
   /** True also for an entry from before a restart that nobody recalled yet. */

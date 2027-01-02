@@ -7129,7 +7129,7 @@ async function routeChief(
     if (jm.kind === "match") {
       routerActor.send({ type: "RULE_NO_MATCH" });
       routerActor.send({ type: "FINANCIAL_PASS" });
-      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name });
+      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name, kind: jm.kind });
       const ok = await forwardToJob(msg, s, jm.job, jm.by, body, attachments, asOwner, replyRef);
       if (ok) {
         routerActor.send({ type: "DISPATCH_OK" });
@@ -7138,7 +7138,7 @@ async function routeChief(
     } else if (jm.kind === "unsure" && !fromQuestions) {
       routerActor.send({ type: "RULE_NO_MATCH" });
       routerActor.send({ type: "FINANCIAL_PASS" });
-      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name });
+      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name, kind: jm.kind });
       const ok = await jobRoutes.ask({ msg, author: speakerId(msg.id, msg.author.id, relayAuthors), s, d, job: jm.job, body, attachments, asOwner, replyRef, quote: routedQuotes.get(msg.id) });
       if (ok) {
         routerActor.send({ type: "DISPATCH_OK" });
@@ -7198,7 +7198,7 @@ function runCopy(msg: Message, copy: Message, where: string, body: string, attac
     .finally(() => call.callState?.end());
 }
 /** The old path: the message copy goes to the stack thread and runs there as a new side job. */
-async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn, replyRef: string | undefined): Promise<boolean> {
+async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn, replyRef: string | undefined, untapped = false): Promise<boolean> {
   if (msg.channel.type !== ChannelType.GuildText) return false;
   let copy: Message;
   // Card mc-clean-channel: a complete copy (all text, files re-uploaded) so the Chief original can be deleted.
@@ -7234,7 +7234,7 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
   void msg.react("🧭").catch(() => {});
   if (!asOwner?.noMarkQueued) turnCards.add(copy.id, { cards: await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true, noAnswer: !asOwner?.menuIds && leavesOpen(body) }) });
   runCopy(msg, copy, `stack ${s.name}`, body + staleAnswerNotice(asOwner?.menuIds ?? [msg.id, replyRef]), attachments, asOwner);
-  if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to Chief (the router), not the stack thread
+  if (!asOwner?.auto && !untapped) lastOwnerChannelId = msg.channelId; // spoken turns keep going to Chief (the router), not the stack thread
   return true;
 }
 
@@ -7283,6 +7283,7 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
     log(`router: forward to job ${job.id} failed: ${(e as Error).message}`);
     return false;
   }
+  stackRouter.remember([msg.id, copy.id], s.name); // as in StackRouter.forward(): a crash after this line posts no second copy
   const note = await msg.reply({ content: `→ ${s.emoji} ${s.name} · existing job \`${job.id}\` (${by}): ${channelMention(job.channelId)}`, ...QUIET }).catch(() => null);
   let canonical: { copy: Message; check: CopyCheck; parts: Message[] } | undefined;
   if (msg.channel.type === ChannelType.GuildText) {
@@ -7329,10 +7330,11 @@ const jobRoutes = new JobRouteMenus<NonNullable<OwnerTurn>>({
   stack: (n) => stackRouter.stack(n),
   mention: channelMention,
   closed: (m) => mcTrackSystem(m, true),
-  route: async (p, to) => {
+  routedAfter: (id, at) => stackRouter.routedAfter(id, at),
+  route: async (p, to, untapped) => {
     if (p.quote) routedQuotes.set(p.msg.id, p.quote);
     relayAuthors.set(p.msg.id, p.author);
-    const forward = (s: StackDef, d: RouteDecision) => forwardToStack(p.msg, s, d, p.body, p.attachments, p.asOwner, p.replyRef);
+    const forward = (s: StackDef, d: RouteDecision) => forwardToStack(p.msg, s, d, p.body, p.attachments, p.asOwner, p.replyRef, untapped);
     const toJob = (s: StackDef, job: OpenJob, by: string) => forwardToJob(p.msg, s, job, by, p.body, p.attachments, p.asOwner, p.replyRef);
     if (to && "stack" in to) {
       // The owner's stack pick: a clear follow-up to an open job there still goes to that job; otherwise a new job.
@@ -7344,6 +7346,7 @@ const jobRoutes = new JobRouteMenus<NonNullable<OwnerTurn>>({
   },
 });
 client.once(Events.ClientReady, () => {
+  setInterval(() => void jobRoutes.expire(), 60_000);
   ownerPrompts.flush();
   if (mcCleaner) {
     // Card mc-clean-channel: finish pending deletes from before the restart, then sweep every sweepMs.

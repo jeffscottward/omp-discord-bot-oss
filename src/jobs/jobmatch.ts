@@ -16,9 +16,20 @@ export type JobMatch = { kind: "match"; job: OpenJob; by: string } | { kind: "un
 export type JobJudge = (text: string, jobs: OpenJob[]) => Promise<{ choice: string; confidence: number } | null>;
 
 const OPEN = new Set(["running", "partial", "waiting"]);
-// "fixed"/"omp" (card router-misfile-unsure-match): "fixed" + "omp" alone offered an unrelated infra job.
+// Words that say nothing about the subject. Card discord-router-job-match-misroute: "number", "you" and "now" were the
+// whole evidence that a business cards request continued a job about buyer messages.
 const STOP = new Set(
-  "the and for with from into that this then than what when where which while your have will would should could about after before again also just only more most some such them they their there these those test tests fix fixes fixed fixing add make made new old job jobs card cards stack owner please check done work omp".split(" "),
+  [
+    "the and for nor but with without into onto upon over under off out per via from about above below between through during before after until since again against along around across behind beyond within toward towards",
+    "you your yours yourself our ours ourselves myself mine him his himself she her hers herself its itself they them their theirs themselves someone anyone everyone nobody anybody everybody",
+    "this that these those here there where when why how who whom whose what which while whether because though although than then",
+    "are was were been being have has had having does did doing can could may might must shall should will would ought let lets got get gets getting gonna gotta wanna",
+    "not don doesn didn isn aren wasn weren hasn haven hadn won wouldn couldn shouldn ain cannot",
+    "all any both each every either neither few more most much many other others another some such same own only just also too very even ever never always still yet already now today tonight tomorrow yesterday time times soon once twice really actually basically literally probably maybe perhaps quite rather pretty",
+    "one two three first second last next number thing things something anything everything nothing stuff way ways lot lots bit kind sort like want wants wanted need needs needed know think guess mean say says said see look show use used using give put take keep best better going goes went come yes yeah okay sure well good right hey thanks please",
+    // "fixed"/"omp" (card router-misfile-unsure-match): "fixed" + "omp" alone offered an unrelated infra job.
+    "test tests fix fixes fixed fixing add make made new old job jobs card cards stack owner check done work omp",
+  ].join(" ").split(" "),
 );
 
 /** Open cards of one stack whose job resolves to a channel (`channelFor` maps one job token to a channel id). */
@@ -107,7 +118,7 @@ export async function matchJob(text: string, jobs: OpenJob[], judge?: JobJudge, 
       const j = await Promise.race([judge(text, jobs), new Promise<null>((r) => (timer = setTimeout(() => r(null), timeoutMs)))]).finally(() => clearTimeout(timer));
       const hit = j && jobs.find((x) => x.id === j.choice);
       if (j && hit && j.confidence >= minConfidence) return { kind: "match", job: hit, by: `judge ${j.confidence.toFixed(2)}` };
-      if (j && j.choice === "new" && j.confidence >= minConfidence && top.score < 2) return { kind: "none", by: `judge new ${j.confidence.toFixed(2)}` };
+      if (j && j.choice === "new" && j.confidence >= minConfidence) return { kind: "none", by: `judge new ${j.confidence.toFixed(2)}` };
       if (hit) return { kind: "unsure", job: hit, by: `judge ${j!.confidence.toFixed(2)}` };
     } catch {
       /* deterministic result below */

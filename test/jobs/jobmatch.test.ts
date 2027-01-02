@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type OpenJob } from "../../src/jobs/jobmatch.ts";
+import { jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type JobJudge, type OpenJob } from "../../src/jobs/jobmatch.ts";
 import type { McCard } from "../../src/board/masterqueue.ts";
 
 const cards: McCard[] = [
@@ -104,6 +104,39 @@ describe("router-misfile-unsure-match", () => {
     expect(parseJobRouteId(jobRouteId("123", "stack:discord"))).toEqual({ msgId: "123", pick: "stack", stack: "discord" });
     expect(parseJobRouteId(jobRouteId("123", "stack:3d-print_lab"))).toEqual({ msgId: "123", pick: "stack", stack: "3d-print_lab" });
     for (const bad of ["jobroute:123", "jobroute:abc:job", "jobroute:123:stack:", "jobroute:123:other", "autogrind:123:job"]) expect(parseJobRouteId(bad)).toBeNull();
+  });
+});
+
+describe("discord-router-job-match-misroute (2026-12-31, message 1450000001765801984)", () => {
+  // The owner's message as the router saw it; phone number and email address are replaced.
+  const BUSINESS_CARDS =
+    "I want to make Example Org business cards. One side will obviously be the green background with the logo and brand name and the underline. And then on the other side, it will be my email, my name, Jeff Scott Ward, founder and CEO of Example Org Incorporated or INC dot, just like you would match on the IRS tax forms. On the top right, it would say always be closing. In the bottom right, it would say the keyboard is lava. And I'm looking for like, the best print shops that do like, I don't know, high gloss or, different types of nice feeling paper. But yeah, one side has to be like printed with that correct color and logo. And then the other side is You know that. Oh, also my phone number, I forgot, which is five five five zero one zero zero. Owner at example.com for my email. I don't really want to put LinkedIn, that's lame as hell. And Twitter is like not really. I think that's fine. That would be it. I would want to match the fonts. From the brand logo, I think. Potentially. I need some variations on that. Maybe just a regular sans serif or something, or like a code font. I don't know, try like 10 or 20 different versions. And actually, you know what? Let's also do this the composer thing like we did for the website UI blocks. I want something like that for making a business card. So that I can like kind of feel out what the best one is. And yeah, let me know what like a top print shop here in New York would cost for like, I don't know, like 100 business cards. I don't need a lot, just like enough for now.";
+  const STOPS: McCard = { id: "gr-buyer-reader-missed-stops", t: "Example Org: the AI reader of buyer messages misses clear stops such as 'This number is off limits to you from now on'", s: "running", stack: "example-org", job: "wB:pYK" };
+  const IGNORE = ["example-org", "example org", "exampleorg"];
+  const match = (text: string, judge?: JobJudge, more: McCard[] = []) => matchJob(text, openJobs([STOPS, ...more], "example-org", channelFor), judge, 0.8, 4000, IGNORE);
+  const says = (choice: string, confidence: number): JobJudge => async () => ({ choice, confidence });
+
+  test("a new request that shares only everyday words (number, you, now) is no follow-up", async () => {
+    expect((await match(BUSINESS_CARDS)).kind).toBe("none");
+    expect((await match(BUSINESS_CARDS, async () => null)).kind).toBe("none");
+    expect((await match(BUSINESS_CARDS, says("new", 0.95))).kind).toBe("none");
+    // As on that day: a second open job with everyday words made the old code post a menu.
+    expect((await match(BUSINESS_CARDS, undefined, [{ id: "gr-ask-seller", t: "Example Org: say what you need right now", s: "running", stack: "example-org", job: "CI audit" }])).kind).toBe("none");
+  });
+  test("a sure judge \"new\" wins over two shared words; an unsure one does not", async () => {
+    const text = "Show each buyer a map, and let the reader zoom in";
+    expect(await match(text, says("new", 0.9))).toEqual({ kind: "none", by: "judge new 0.90" });
+    expect((await match(text, says("new", 0.5))).kind).toBe("unsure");
+    expect((await match(text)).kind).toBe("unsure");
+  });
+  test("real follow-ups still reach the job", async () => {
+    const reached = async (text: string, judge?: JobJudge) => {
+      const m = await match(text, judge);
+      return m.kind === "match" && m.job.id;
+    };
+    expect(await reached("for gr-buyer-reader-missed-stops: also test Spanish")).toBe(STOPS.id);
+    expect(await reached("The reader still misses stops in buyer messages, for example 'lose my number'", says("new", 0.9))).toBe(STOPS.id);
+    expect(await reached("also try it with Spanish texts", says(STOPS.id, 0.85))).toBe(STOPS.id);
   });
 });
 
