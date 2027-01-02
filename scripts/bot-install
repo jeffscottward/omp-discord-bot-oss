@@ -184,7 +184,7 @@ sync_bin() {
   fi
 
   local s
-  for s in bot-install mc-audit mc-autogrind mc-freeze mc-spawn \
+  for s in bot-install mc-audit mc-autogrind mc-freeze mc-spawn tmp-scratch-sweep \
     fm-audit fm-autogrind fm-freeze fm-spawn; do  # old-name-ok: links to the new files
     if [ -x "$cur/scripts/$s" ]; then
       swap_link "$bin_dir" "$s" "$cur/scripts/$s"

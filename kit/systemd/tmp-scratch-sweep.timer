@@ -1,0 +1,9 @@
+[Unit]
+Description=Clean /tmp each hour (scripts/tmp-scratch-sweep)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

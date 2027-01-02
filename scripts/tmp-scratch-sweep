@@ -64,19 +64,38 @@ Rules for one top-level entry (file, folder or symlink) of ROOT:
   A removed worktree's own record in its main repository is removed too (no global `git worktree prune`).
 - Removal never enters another file system; a failed removal keeps what is left (reason remove-failed).
 
-Usage: tmp-scratch-sweep [--root DIR] [--state-dir DIR] [--dry-run] [--json] [--now EPOCH]
+Space (card tmp-sweep-byte-quota, 2027-01-01: the user quota of /tmp, 80% of the tmpfs, was full, so every write
+failed with EDQUOT while df still showed free space). After the rules above each run:
+- Measures the bytes the user holds and the user's limit (kernel quota; without one: the sum of the user's files and
+  80% of the file system) and prints them with the ten largest entries.
+- From 75% of the limit: a pressure pass. It removes folders that a tool can make again (regen_kind: node_modules,
+  Python environments, tagged build caches, the npm cache), largest first, until the use is below 60%. Only below
+  entries that are idle for 24h and pass the rules above (owner, KEEP, in use, sockets, mounts). Also kept: an entry
+  that a process names in its command line or environment, an entry that a symlink in another entry points to, a folder
+  with a git repository in it, and a folder in which git tracks a file or cannot say. Links from outside ROOT are not
+  seen. Read times do not count: on the rig, text searches over all of /tmp read every file each few hours. A folder is first renamed to ROOT/TRASH-<n>, so a job never
+  finds half of it; leftovers of a stopped run go first in the next one. The removal counts as a change of the entry,
+  so the rest of the entry stays for one more idle time.
+- From 90% after that: one alert per incident (STATE_DIR/incident), and one recovery message below 75%.
+
+Usage: tmp-scratch-sweep [--root DIR] [--state-dir DIR] [--dry-run] [--json] [--now EPOCH] [--limit-bytes N]
 --now pretends the current time is EPOCH (tests: ctime cannot be set back, so tests move "now" forward instead).
 STATE_DIR defaults to ~/.local/state/tmp-scratch-sweep and must not be inside ROOT.
 """
 import argparse
+import ctypes
 import errno
 import fcntl
 import fnmatch
 import json
 import os
+import re
 import resource
+import shlex
 import shutil
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -90,6 +109,20 @@ BACKUP_RETRY_H = 24  # after a failed backup, the next try waits this long (STAT
 GIT_TIMEOUT_S = 120
 BUSY_MAX_AGE_S = 30  # the in-use set is computed again when older than this
 RECHECK_MAX_AGE_S = 2  # ... and right before a delete when older than this
+
+# Space rules, as parts of the user's limit (see "Space" in the module doc).
+QUOTA_SHARE = 0.80  # systemd's default tmpfs limit per user; used when the kernel gives no limit
+PRESSURE_START, PRESSURE_STOP, ALERT_AT = 0.75, 0.60, 0.90
+PRESSURE_IDLE_H = 24
+PRESSURE_MIN_BYTES = 10 << 20  # a smaller folder (or a pnpm install that only links to the store) costs a job more than it frees
+TRASH = ".tmp-scratch-sweep-trash"
+CACHEDIR_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"  # https://bford.info/cachedir/
+# A package manager made this node_modules: it left its own file in it, or its lock file is next to it.
+NODE_MARKERS = {".package-lock.json", ".modules.yaml", ".yarn-state.yml", ".yarn-integrity"}
+NODE_LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"}
+# What venv, virtualenv and uv put at the top of a Python environment. Anything else there can be somebody's work.
+VENV_PARTS = {"bin", "lib", "lib64", "include", "share", "etc", "man", "pyvenv.cfg", ".gitignore", ".lock",
+              "CACHEDIR.TAG"}
 
 # Known test/build scratch prefixes (card tmp-inodes-full). They go after 24h.
 TEST_PREFIXES = [
@@ -177,6 +210,32 @@ def in_use_names(root):
     return names
 
 
+def named_in_processes(root):
+    """Top-level names below ROOT that a process has in its command line or environment (VIRTUAL_ENV, PATH, ...). A
+    relative path counts from the working directory of the process."""
+    names, where = set(), os.fsencode(root)
+    whole, word = re.compile(re.escape(where) + rb"/+([^/\0]+)"), re.compile(rb"[^\0\s:;,\"'`=()\[\]{}&|<>]+")
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if int(pid) == os.getpid():
+            continue
+        try:
+            cwd = os.readlink(os.fsencode(f"/proc/{pid}/cwd"))
+        except OSError:
+            cwd = b"/"
+        for part in ("cmdline", "environ"):
+            try:
+                with open(f"/proc/{pid}/{part}", "rb") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            names.update(map(os.fsdecode, whole.findall(text)))  # a name with a space or another separator in it
+            for w in set(word.findall(text)):
+                path = os.path.normpath(os.path.join(cwd, w))
+                if path.startswith(where + b"/"):
+                    names.add(os.fsdecode(path[len(where) + 1:].split(b"/", 1)[0]))
+    return names
+
+
 def unescape_mount(s):
     """Decode the octal escapes (\\040 space, \\011 tab, \\012 newline, \\134 backslash) of /proc/*/mountinfo."""
     out, i = [], 0
@@ -213,17 +272,18 @@ def entry_time(st, link_ctime=False):
     return max(st.st_mtime, st.st_ctime)
 
 
-def scan(path, fresh_after=None, link_ctime=False):
+def scan(path, fresh_after=None, link_ctime=False, ignore=()):
     """Walk one entry: inode count, newest mtime/ctime (entry_time below the entry), blockers, git repositories
     (path, kind).
 
     blocked: a socket, FIFO, device, another file system or an unreadable folder is in the tree (keep the entry).
+    IGNORE: paths whose own time stamps do not count (what is in them does).
     With FRESH_AFTER, the walk stops at the first time stamp newer than it (fresh=True; inodes is then partial).
     The entry itself always counts with its ctime: a file that is itself the entry has no folder of its own that
     shows a new link (`ln /tmp/old /tmp/new`, `tar x` of hard links with old mtimes).
     """
     st = os.lstat(path)
-    info = {"inodes": 1, "last": max(st.st_mtime, st.st_ctime), "blocked": None, "repos": [], "fresh": False,
+    info = {"inodes": 1, "last": 0 if path in ignore else max(st.st_mtime, st.st_ctime), "blocked": None, "repos": [], "fresh": False,
             "dev": st.st_dev}
     if not stat.S_ISDIR(st.st_mode):
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
@@ -255,7 +315,8 @@ def scan(path, fresh_after=None, link_ctime=False):
                     info["blocked"] = "unreadable"
                     continue
                 info["inodes"] += 1
-                info["last"] = max(info["last"], entry_time(s, link_ctime))
+                if e.path not in ignore:
+                    info["last"] = max(info["last"], entry_time(s, link_ctime))
                 if stat.S_ISDIR(s.st_mode):
                     if s.st_dev != info["dev"]:
                         info["blocked"] = "socket-or-mount"
@@ -656,14 +717,17 @@ def is_within(path, root):
 
 
 class Busy:
-    """The in-use set (/proc scan, about 0.2 s), computed again when older than the allowed age."""
+    """The in-use set (/proc scan, about 0.2 s), computed again when older than the allowed age. STRICT also counts the
+    names in command lines and environments."""
 
-    def __init__(self, root):
-        self.root, self.at, self.names = root, None, set()
+    def __init__(self, root, strict=False):
+        self.root, self.strict, self.at, self.names = root, strict, None, set()
 
     def has(self, name, max_age=BUSY_MAX_AGE_S):
         if self.at is None or time.monotonic() - self.at > max_age:
             self.names = in_use_names(self.root) | mount_names(self.root)
+            if self.strict:
+                self.names |= named_in_processes(self.root)
             self.at = time.monotonic()
         return name in self.names
 
@@ -835,6 +899,335 @@ def sweep(root, now, dry_run, limits, state_dir):
     return out
 
 
+def quota(root):
+    """(bytes held, hard limit in bytes) of this user on the file system of ROOT, or None. A limit of 0 is no limit.
+    None too when ROOT is not the whole file system: the quota would count files outside ROOT."""
+    if not os.path.ismount(root):
+        return None
+    buf = ctypes.create_string_buffer(72)  # struct if_dqblk: 8 * u64, u32, padding
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            # quotactl_fd is 443 on x86_64 and aarch64; the command is QCMD(Q_GETQUOTA, USRQUOTA).
+            rc = ctypes.CDLL(None, use_errno=True).syscall(443, fd, 0x800007 << 8, os.getuid(), buf)
+        finally:
+            os.close(fd)
+    except (OSError, AttributeError):
+        return None
+    if rc != 0:
+        return None
+    hard_kib, _, held = struct.unpack_from("=3Q", buf.raw)
+    return held, hard_kib * 1024
+
+
+class Space:
+    """The bytes that the user holds in ROOT, the limit, the bytes of each entry and the entries that a symlink in
+    another entry points to. With LIMIT_BYTES (tests) the kernel quota is not read."""
+
+    def __init__(self, root, uid, limit_bytes=None):
+        self.root, self.sizes, self.linked = root, {}, set()
+        self.walk(uid)
+        q = None if limit_bytes else quota(root)
+        self.by_quota = q is not None
+        self.used = q[0] if q else sum(self.sizes.values())
+        fs = os.statvfs(root)
+        self.limit = limit_bytes or (q and q[1]) or int(fs.f_blocks * fs.f_frsize * QUOTA_SHARE)
+        self.hidden = max(0, self.used - sum(self.sizes.values())) if q else 0
+
+    def walk(self, uid):
+        """A hard-linked file counts once, at the first entry by name."""
+        dev, seen = os.lstat(self.root).st_dev, set()
+        for name in sorted(os.listdir(self.root)):
+            total, stack = 0, [os.path.join(self.root, name)]
+            while stack:
+                path = stack.pop()
+                try:
+                    st = os.lstat(path)
+                    if st.st_dev != dev:
+                        continue
+                    if stat.S_ISLNK(st.st_mode):
+                        target = os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(path)))
+                        if name not in LINK_SOURCE_CACHES:  # the pnpm store only lists its projects with links
+                            self.linked |= {top_name(target, self.root)} - {None, name}
+                    elif stat.S_ISDIR(st.st_mode):
+                        stack += [os.path.join(path, n) for n in os.listdir(path)]
+                    elif st.st_nlink > 1:
+                        if st.st_ino in seen:
+                            continue
+                        seen.add(st.st_ino)
+                except OSError:
+                    continue
+                if st.st_uid == uid:
+                    total += st.st_blocks * 512
+            self.sizes[name] = total
+
+    def share(self):
+        return self.used / self.limit
+
+    def freed(self, name, size, dry_run):
+        self.sizes[name] -= size
+        q = quota(self.root) if self.by_quota and not dry_run else None
+        self.used = q[0] if q else self.used - size
+
+
+def regen_kind(path, names, parent_names):
+    """What tool can make the folder PATH again, or None. NAMES: what is in it; PARENT_NAMES: what is next to it (None
+    for a top-level entry: programs in all of ROOT could use a node_modules there)."""
+    base = os.path.basename(path)
+    if base == "node_modules":
+        made = parent_names and "package.json" in parent_names and (names & NODE_MARKERS or parent_names & NODE_LOCKS)
+        return base if made else None
+    if "pyvenv.cfg" in names:  # before the cache rule: uv puts a CACHEDIR.TAG in each environment
+        return "venv" if "bin" in names and names <= VENV_PARTS else None
+    if "CACHEDIR.TAG" in names:
+        try:
+            fd = os.open(os.path.join(path, "CACHEDIR.TAG"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with open(fd, "rb") as fh:
+                return "cache" if fh.read(len(CACHEDIR_SIGNATURE)) == CACHEDIR_SIGNATURE else None
+        except OSError:
+            return None
+    return "cache" if base == "_cacache" and {"index-v5", "content-v2"} <= names else None
+
+
+def regen_folders(entry):
+    """[(path, kind)] of the folders below ENTRY (or ENTRY itself) that a tool can make again; not nested ones, and
+    nothing below another node_modules (an installed package brings its own)."""
+    out, stack = [], [(entry, None)]
+    while stack:
+        path, parent_names = stack.pop()
+        try:
+            with os.scandir(path) as it:
+                items = list(it)
+        except OSError:
+            continue
+        names = {e.name for e in items}
+        if any(e.name == ".git" and e.is_symlink() for e in items):
+            continue  # a repository that scan() does not list, so git cannot be asked
+        kind = regen_kind(path, names, parent_names)
+        if kind:
+            out.append((path, kind))
+        elif os.path.basename(path) not in (".git", "node_modules"):
+            stack += [(e.path, names) for e in items if e.is_dir(follow_symlinks=False)]
+    return out
+
+
+def own_bytes(path):
+    """Bytes that are free after PATH is removed: a hard-linked file counts only when all its links are in PATH.
+    0 when a repository with a symlinked .git is in PATH: scan() does not list it, so PATH must stay."""
+    total, links = 0, {}
+    for folder, dirs, files in os.walk(path):
+        for n in dirs + files:
+            try:
+                st = os.lstat(os.path.join(folder, n))
+            except OSError:
+                continue
+            if n == ".git" and stat.S_ISLNK(st.st_mode):
+                return 0
+            if not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
+                links[st.st_ino] = links.get(st.st_ino, st.st_nlink) - 1
+                if links[st.st_ino]:
+                    continue
+            total += st.st_blocks * 512
+    return total
+
+
+def git_keeps(path, kind, repos):
+    """True when PATH has a repository of REPOS in it, or one around it tracks a file in PATH or cannot say. In a cache
+    (KIND) an untracked file that git does not ignore counts too: only the tag says that a tool made the folder."""
+    which = ["--cached", "--others", "--exclude-standard"] if kind == "cache" else ["--cached"]
+    for repo, repo_kind in repos:
+        if (repo + "/").startswith(path + "/"):
+            return True
+        if not path.startswith(repo + "/"):
+            continue
+        if repo_kind == "bare" or not opens_itself(repo, repo_kind):
+            return True
+        p = git(["--literal-pathspecs", "ls-files", "-z", *which, "--", os.path.relpath(path, repo)], repo, repo_kind)
+        if p is None or p.returncode != 0 or p.stdout:
+            return True
+    return False
+
+
+def pressure_idle(name, root, now, uid, busy, space):
+    """scan() of an entry that the pressure pass may work in, or None."""
+    path = os.path.join(root, name)
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or matches(name, KEEP) or name in space.linked:
+            return None
+        info = None if busy.has(name) else scan(path, fresh_after=now - PRESSURE_IDLE_H * HOUR)
+    except OSError:
+        return None
+    return None if info is None or info["fresh"] or info["blocked"] else info
+
+
+def pressure_folders(name, root, now, uid, busy, space):
+    """The folders in one entry that the pressure pass can remove: [(bytes, path, kind, entry name)]."""
+    info = pressure_idle(name, root, now, uid, busy, space)
+    out = []
+    for path, kind in regen_folders(os.path.join(root, name)) if info else []:
+        size = own_bytes(path)
+        if size >= PRESSURE_MIN_BYTES and not git_keeps(path, kind, info["repos"]):
+            out.append((size, path, kind, name))
+    return out
+
+
+def move(src, dst):
+    """Rename without following a symlink in either path. True when it worked; an existing DST is never replaced."""
+    fds = []
+    try:
+        for path in (src, dst):
+            fds.append(open_parent(path))
+        if os.path.lexists(dst):
+            return False
+        os.rename(fds[0][1], fds[1][1], src_dir_fd=fds[0][0], dst_dir_fd=fds[1][0])
+        return True
+    except OSError:
+        return False
+    finally:
+        for fd, _ in fds:
+            os.close(fd)
+
+
+def drop_trash(path, dev):
+    """remove_tree for a trash folder. A second try makes its folders writable: some tools write read-only ones."""
+    if remove_tree(path, dev):
+        return True
+    for folder, dirs, _ in os.walk(path):
+        for d in [folder, *(os.path.join(folder, n) for n in dirs)]:
+            try:
+                if stat.S_ISDIR(os.lstat(d).st_mode):
+                    os.chmod(d, 0o700)
+            except OSError:
+                pass
+    return remove_tree(path, dev)
+
+
+def unchanged_since(path, when, ignore):
+    """True when nothing in PATH changed after WHEN (seconds since 1970), apart from the time stamps of IGNORE."""
+    try:
+        info = scan(path, fresh_after=when, ignore=ignore)
+    except OSError:
+        return False
+    return not info["fresh"] and not info["blocked"]
+
+
+def remove_folder(path, name, root, dev, busy, checked_at):
+    """Move PATH (in the entry NAME) to the trash name, look again for a process that uses it and for a change after
+    CHECKED_AT, then delete it. Returns "", or why not. When the folder cannot go back because a job made a new one
+    there, the old one is deleted."""
+    trash = os.path.join(root, f"{TRASH}-{os.getpid()}-{time.monotonic_ns()}")
+    if not move(path, trash):
+        return "remove-failed"
+    why = ""
+    if busy.has(os.path.basename(trash), max_age=0) or busy.has(name):
+        why = "in-use"
+    elif not unchanged_since(trash, checked_at, {trash}):
+        why = "changed-during-check"
+    if why and move(trash, path):
+        return why
+    return "" if drop_trash(trash, dev) else "partly-removed"  # the next run tries the rest again
+
+
+def pressure(root, now, dry_run, uid, space):
+    """The pressure pass. Returns its records and keeps SPACE up to date."""
+    busy, found, recs = Busy(root, strict=True), [], []
+    dev = os.lstat(root).st_dev
+    for name in sorted(space.sizes):
+        try:
+            found += pressure_folders(name, root, now, uid, busy, space)
+        except (OSError, GitTimeout):  # one odd entry must not stop the pass
+            continue
+    if found and not dry_run:
+        space.walk(uid)  # links that a job made during the search
+    checked = {}  # entry -> (time of its idle check, paths whose time stamps the pass changed since then)
+    for size, path, kind, name in sorted(found, reverse=True):
+        if space.share() < PRESSURE_STOP:
+            break
+        rec = {"name": os.path.relpath(path, root), "action": "remove", "reason": f"pressure:{kind}", "bytes": size}
+        recs.append(rec)
+        if dry_run:
+            space.freed(name, size, True)
+            continue
+        if name not in checked:
+            when = time.time() - 0.02  # the clock of file time stamps is up to one kernel tick (10 ms) behind
+            idle = pressure_idle(name, root, now, uid, busy, space) is not None
+            checked[name] = (when if idle else None, set())
+        when, own = checked[name]
+        if when is None or not unchanged_since(os.path.join(root, name), when, own):
+            why = "changed-during-check"
+        elif busy.has(name, max_age=RECHECK_MAX_AGE_S):
+            why = "in-use"
+        else:
+            own.update((path, os.path.dirname(path)))
+            why = remove_folder(path, name, root, dev, busy, when)
+        if why:
+            rec.update(action="keep", reason=why)
+        space.freed(name, 0 if why else size, False)
+    return recs
+
+
+def notify_command():
+    """The alert sender, as in the kit scripts: $OMP_NOTIFY (environment, then kit.env), else kit/bin/mc-notify."""
+    value = os.environ.get("OMP_NOTIFY")
+    if value is None:
+        try:
+            with open(os.environ.get("OMP_KIT_ENV") or os.path.expanduser("~/.config/omp-discord/kit.env")) as fh:
+                for line in fh:
+                    key, _, rest = line.strip().removeprefix("export ").partition("=")
+                    if key.strip() == "OMP_NOTIFY":
+                        value = os.path.expanduser(os.path.expandvars(rest.strip().strip("\"'")))
+        except OSError:
+            pass
+    here = os.path.dirname(os.path.realpath(__file__))
+    return shlex.split(value or "") or [os.path.join(os.path.dirname(here), "kit", "bin", "mc-notify")]
+
+
+def send(kind, text):
+    """True when the alert sender accepted TEXT."""
+    try:
+        p = subprocess.run([*notify_command(), "--kind", kind, "--summary", text], capture_output=True, text=True,
+                           errors="replace", timeout=60)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"alert not sent: {exc}", file=sys.stderr)
+        return False
+    if p.returncode != 0:
+        print(f"alert not sent: exit {p.returncode}: {(p.stderr or p.stdout).strip()[:300]}", file=sys.stderr)
+    return p.returncode == 0
+
+
+def alert(root, space, largest, state_dir):
+    """One alert per incident and one recovery message. The state changes only after the message was sent, so a failed
+    one is sent again in the next run."""
+    marker = os.path.join(state_dir, "incident")
+    where = f"{root} on {socket.gethostname()}"
+    if space.share() >= ALERT_AT and not os.path.exists(marker):
+        if send("error", f"{where} is at {held(space)} of the user limit after the cleanup; at 100% every write fails. "
+                         f"Largest: {largest}"):
+            os.makedirs(state_dir, exist_ok=True)
+            with open(marker, "w") as fh:
+                fh.write(time.strftime("alert sent %Y-%m-%dT%H:%M:%S\n"))
+    elif space.share() < PRESSURE_START and os.path.exists(marker):
+        if send("completion", f"{where} has space again: {held(space)} of the user limit."):
+            os.unlink(marker)
+
+
+def gib(n):
+    return f"{n / (1 << 30):.1f} GiB" if n >= 1 << 30 else f"{n >> 20} MiB"
+
+
+def held(space):
+    return f"{space.share():.0%} ({gib(space.used)} of {gib(space.limit)})"
+
+
+def largest_entries(space, recs):
+    """The ten largest entries after the run, with the reason why the normal rules keep each of them."""
+    why = {r["name"]: r["reason"] for r in recs}
+    sizes = {**space.sizes, "(deleted files still open, or unreadable)": space.hidden}
+    top = sorted(sizes.items(), key=lambda kv: -kv[1])[:10]
+    return [{"name": n, "bytes": b, "reason": why.get(n, "")} for n, b in top if b > 0]
+
+
 def summary(recs, dry_run):
     gone = [r for r in recs if r["action"] == "remove"]
     kept = {}
@@ -872,6 +1265,8 @@ def main():
     ap.add_argument("--git-cap-hours", type=float, default=GIT_CAP_H)
     ap.add_argument("--state-dir", default=os.path.expanduser("~/.local/state/tmp-scratch-sweep"),
                     help="where backups of unsafe git repositories go (not inside --root)")
+    ap.add_argument("--limit-bytes", type=int, default=None,
+                    help="use this limit and add up the files instead of the kernel quota (tests)")
     a = ap.parse_args()
     sys.stdout.reconfigure(errors="backslashreplace")  # entry names need not be valid UTF-8
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -895,13 +1290,39 @@ def main():
             raise
         print("another sweep is running")
         return 0
-    recs = sweep(a.root, a.now if a.now is not None else time.time(), a.dry_run,
-                 (a.idle_hours, a.test_idle_hours, a.git_cap_hours), a.state_dir)
+    now = a.now if a.now is not None else time.time()
+    root = os.path.realpath(a.root)
+    for name in os.listdir(root) if not a.dry_run else []:  # leftovers of a stopped pressure pass
+        if name.startswith(TRASH + "-"):
+            drop_trash(os.path.join(root, name), os.lstat(root).st_dev)
+    recs = sweep(root, now, a.dry_run, (a.idle_hours, a.test_idle_hours, a.git_cap_hours), a.state_dir)
+    if not a.json:
+        print(summary(recs, a.dry_run))
+    space = Space(root, os.getuid(), a.limit_bytes)
+    for r in recs if a.dry_run else []:  # a dry run: count what the normal rules would remove as gone
+        if r["action"] == "remove" and r["name"] in space.sizes:
+            space.freed(r["name"], space.sizes[r["name"]], True)
+            del space.sizes[r["name"]]
+    removed = []
+    if space.share() >= PRESSURE_START:
+        before = held(space)
+        removed = pressure(root, now, a.dry_run, os.getuid(), space)
+        if not a.json:
+            gone = [r for r in removed if r["action"] == "remove"]
+            print(f"pressure pass at {before}: {'would remove' if a.dry_run else 'removed'} {len(gone)} folders: "
+                  + ", ".join(f"{r['name']} {gib(r['bytes'])}" for r in gone[:20]))
+    top = largest_entries(space, recs)
+    largest = ", ".join(f"{t['name'][:40]} {gib(t['bytes'])}" + (f" ({t['reason']})" if t["reason"] else "") for t in top)
     if a.json:
-        json.dump(recs, sys.stdout)
+        json.dump({"entries": recs + removed,
+                   "usage": {"used": space.used, "limit": space.limit, "by_quota": space.by_quota, "largest": top}},
+                  sys.stdout)
         print()
     else:
-        print(summary(recs, a.dry_run))
+        print(f"space: {held(space)} of the {'user quota' if space.by_quota else 'limit (no quota: files added up)'}; "
+              f"largest: {largest}")
+    if not a.dry_run:
+        alert(root, space, largest, a.state_dir)
     return 0
 
 

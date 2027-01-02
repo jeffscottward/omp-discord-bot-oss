@@ -8007,7 +8007,7 @@
       "kit/bin"
     ],
     "moduleCount": 101,
-    "totalLines": 84674,
+    "totalLines": 85095,
     "edgeCount": 284,
     "topLevelEdgeCount": 209,
     "lazyEdgeCount": 75,
@@ -8127,6 +8127,10 @@
         "lines": 1531
       },
       {
+        "path": "scripts/tmp-scratch-sweep",
+        "lines": 1330
+      },
+      {
         "path": "scripts/mc_releasable.py",
         "lines": 1271
       },
@@ -8157,10 +8161,6 @@
       {
         "path": "scripts/mc_spawn_git.py",
         "lines": 924
-      },
-      {
-        "path": "scripts/tmp-scratch-sweep",
-        "lines": 909
       },
       {
         "path": "scripts/mc_autogrind_lanes.py",

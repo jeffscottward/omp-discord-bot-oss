@@ -8,12 +8,14 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmp-scratch-sweep")
 H = 3600
@@ -33,7 +35,7 @@ def git_out(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True).stdout
 
 
-class SweepTest(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.base = tempfile.mkdtemp(prefix="tss-test-")
         self.root = os.path.join(self.base, "root")
@@ -54,7 +56,7 @@ class SweepTest(unittest.TestCase):
         p = subprocess.run([sys.executable, SCRIPT, "--root", self.root, "--state-dir", self.state, "--json",
                             "--now", str(time.time() + hours * H), *extra], env=env, capture_output=True,
                            text=True, check=True)
-        return {r["name"]: r for r in json.loads(p.stdout)}
+        return {r["name"]: r for r in json.loads(p.stdout)["entries"]}
 
     def mk(self, name, files=("a.txt",)):
         d = os.path.join(self.root, name)
@@ -67,6 +69,8 @@ class SweepTest(unittest.TestCase):
     def gone(self, name):
         return not os.path.lexists(os.path.join(self.root, name))
 
+
+class SweepTest(Base):
     def test_idle_removed_fresh_kept(self):
         self.mk("scratch")
         recs = self.run_sweep(1)
@@ -222,7 +226,7 @@ class SweepTest(unittest.TestCase):
         env = dict(os.environ, XDG_RUNTIME_DIR=self.base)
         p = subprocess.run([sys.executable, SCRIPT, "--root", self.root, "--state-dir", blocker, "--json", "--now",
                             str(time.time() + 169 * H)], env=env, capture_output=True, text=True, check=True)
-        rec = {r["name"]: r for r in json.loads(p.stdout)}["local2"]
+        rec = {r["name"]: r for r in json.loads(p.stdout)["entries"]}["local2"]
         self.assertEqual((rec["action"], rec["reason"]), ("keep", "backup-failed"))
         self.assertFalse(self.gone("local2"))
 
@@ -842,6 +846,363 @@ class UnitTest(unittest.TestCase):
                       os.path.join(base, "state"), os.getuid(), SwapAtRecheck())
         self.assertEqual((rec["action"], rec["reason"]), ("keep", "path-changed"))
         self.assertTrue(os.path.exists(os.path.join(outside, "f")))
+
+    def test_folder_goes_back_when_a_process_uses_it_after_the_rename(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix="tss-unit-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        path = os.path.join(root, "p", "node_modules")
+        os.makedirs(os.path.join(path, "dep"))
+
+        class UsedAfterRename:
+            def has(self, name, max_age=0):
+                return name.startswith(".tmp-scratch-sweep-trash")
+
+        dev = os.lstat(root).st_dev
+        self.assertEqual(self.m.remove_folder(path, "p", root, dev, UsedAfterRename(), 0), "in-use")
+        self.assertTrue(os.path.isdir(os.path.join(path, "dep")))
+        self.assertEqual(os.listdir(root), ["p"])
+
+    def test_move_does_not_follow_a_symlinked_parent(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix="tss-unit-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "outside", "node_modules"))
+        os.symlink("outside", os.path.join(root, "p"))
+        self.assertFalse(self.m.move(os.path.join(root, "p", "node_modules"), os.path.join(root, "trash")))
+        self.assertTrue(os.path.isdir(os.path.join(root, "outside", "node_modules")))
+
+    def space_root(self, *caches):
+        """A scratch ROOT with the entry p: a source file and a tagged cache of 11 MiB for each name."""
+        root = os.path.realpath(tempfile.mkdtemp(prefix="tss-unit-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        for c in caches:
+            os.makedirs(os.path.join(root, "p", c))
+            with open(os.path.join(root, "p", c, "CACHEDIR.TAG"), "wb") as fh:
+                fh.write(self.m.CACHEDIR_SIGNATURE)
+            with open(os.path.join(root, "p", c, "data"), "wb") as fh:
+                fh.write(os.urandom(4096) * (11 * 256))
+        time.sleep(0.05)  # older than the check, which uses the real clock
+        return root
+
+    def test_entry_changed_between_two_removals_kept(self):
+        root, m = self.space_root("one", "two"), self.m
+        now, uid = time.time() + 25 * H, os.getuid()
+        real = m.remove_folder
+
+        def then_a_job_writes(path, *args):
+            result = real(path, *args)
+            other = os.path.join(root, "p", "one" if path.endswith("two") else "two")
+            time.sleep(0.05)
+            with open(os.path.join(other, "main.py"), "w"):
+                pass
+            return result
+
+        with mock.patch.object(m, "remove_folder", then_a_job_writes):
+            recs = m.pressure(root, now, False, uid, m.Space(root, uid, 1))
+        self.assertEqual(sorted(r["reason"] for r in recs), ["changed-during-check", "pressure:cache"])
+        self.assertEqual(len(os.listdir(os.path.join(root, "p"))), 1)
+
+    def test_write_right_before_the_rename_kept(self):
+        for where, left in (("one", ["one"]), ("two", ["one", "two"])):  # two goes first
+            root, m = self.space_root("one", "two"), self.m
+            now, uid, real = time.time() + 25 * H, os.getuid(), m.remove_folder
+
+            def a_job_writes_first(path, *args):
+                target = os.path.join(root, "p", where)
+                if path.endswith("two"):
+                    with open(os.path.join(target, "main.py"), "w"):
+                        pass
+                return real(path, *args)
+
+            with mock.patch.object(m, "remove_folder", a_job_writes_first):
+                m.pressure(root, now, False, uid, m.Space(root, uid, 1))
+            self.assertEqual(sorted(os.listdir(os.path.join(root, "p"))), left)
+            self.assertTrue(os.path.exists(os.path.join(root, "p", where, "main.py")))
+
+    def test_entry_changed_after_the_search_kept(self):
+        root, m = self.space_root("one"), self.m
+        now, uid = time.time() + 25 * H, os.getuid()
+        space = m.Space(root, uid, 1)
+        walk = space.walk
+
+        def job_links_to_it(*args):
+            os.mkdir(os.path.join(root, "q"))
+            os.symlink("../p/one", os.path.join(root, "q", "one"))
+            walk(*args)
+
+        space.walk = job_links_to_it
+        self.assertEqual([r["reason"] for r in m.pressure(root, now, False, uid, space)], ["changed-during-check"])
+        self.assertTrue(os.path.isdir(os.path.join(root, "p", "one")))
+
+    def test_entry_of_another_user_kept(self):
+        root, m = self.space_root("one"), self.m
+        now, uid = time.time() + 25 * H, os.getuid()
+        args = (m.Busy(root), m.Space(root, uid, 1))
+        self.assertEqual(len(m.pressure_folders("p", root, now, uid, *args)), 1)
+        self.assertEqual(m.pressure_folders("p", root, now, uid + 1, *args), [])
+
+    def test_read_only_folder_in_trash_removed(self):
+        root = self.space_root("one")
+        os.chmod(os.path.join(root, "p", "one"), 0o500)
+        self.assertTrue(self.m.drop_trash(os.path.join(root, "p"), os.lstat(root).st_dev))
+        self.assertEqual(os.listdir(root), [])
+
+    def test_kernel_quota_fields(self):
+        root, m = self.space_root("one"), self.m
+
+        def syscall(number, fd, cmd, uid, buf):
+            self.assertEqual((number, cmd, uid), (443, 0x80000700, os.getuid()))
+            # struct if_dqblk: hard and soft limit in KiB, bytes held, inode limits and use, two times, valid flags
+            struct.pack_into("=8QI", buf, 0, 50 * 1024, 40 * 1024, 30 * MIB, 7, 7, 7, 0, 0, 63)
+            return 0
+
+        fake = mock.Mock(wraps=m.ctypes)
+        fake.CDLL = lambda *a, **k: mock.Mock(syscall=syscall)
+        with mock.patch.object(m, "ctypes", fake), mock.patch("os.path.ismount", lambda path: True):
+            self.assertEqual(m.quota(root), (30 * MIB, 50 * MIB))
+            space = m.Space(root, os.getuid())
+        self.assertEqual((space.used, space.limit, space.by_quota), (30 * MIB, 50 * MIB, True))
+        self.assertEqual(space.hidden // MIB, 18)  # 30 - 11 and the small files
+
+    def test_quota_only_for_a_whole_file_system(self):
+        self.assertIsNone(self.m.quota(tempfile.gettempdir() + "/."
+                                       if not os.path.ismount(tempfile.gettempdir()) else os.path.dirname(SCRIPT)))
+        q = self.m.quota("/")  # None, or two byte counts, whatever this machine has
+        self.assertTrue(q is None or (len(q) == 2 and min(q) >= 0))
+
+
+MIB = 1 << 20
+
+
+class SpaceTest(Base):
+    """The space rules (card tmp-sweep-byte-quota). --limit-bytes replaces the kernel quota."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = os.path.join(self.base, "sent.txt")
+        self.sender = os.path.join(self.base, "sender")
+        with open(self.sender, "w") as fh:
+            fh.write(f'#!/bin/sh\n[ -e "{self.base}/broken" ] && exit 1\nprintf "%s\\n" "$2 $4" >> "{self.sent}"\n')
+        os.chmod(self.sender, 0o755)
+
+    def run_space(self, hours, limit_mib, *extra):
+        env = dict(os.environ, XDG_RUNTIME_DIR=self.base, OMP_NOTIFY=self.sender)
+        p = subprocess.run([sys.executable, SCRIPT, "--root", self.root, "--state-dir", self.state, "--json", "--now",
+                            str(time.time() + hours * H), "--limit-bytes", str(int(limit_mib * MIB)), *extra],
+                           env=env, capture_output=True, text=True, check=True)
+        out = json.loads(p.stdout)
+        return {r["name"]: r for r in out["entries"]}, out["usage"]
+
+    def messages(self):
+        if not os.path.exists(self.sent):
+            return []
+        with open(self.sent) as fh:
+            return fh.read().splitlines()
+
+    def blob(self, mib, *parts):
+        path = os.path.join(self.root, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(os.urandom(4096) * (mib * 256))
+        return path
+
+    def project(self, name, mib=20):
+        """An entry with a source file and an npm install of MIB MiB."""
+        self.blob(mib, name, "node_modules", "dep", "index.js")
+        for f in ("package.json", "src.js", os.path.join("node_modules", ".package-lock.json")):
+            with open(os.path.join(self.root, name, f), "w") as fh:
+                fh.write("{}")
+        return os.path.join(self.root, name)
+
+    def has_modules(self, name):
+        return os.path.isdir(os.path.join(self.root, name, "node_modules"))
+
+    def test_pass_starts_at_75_percent(self):
+        self.project("p")
+        self.run_space(25, 28)  # 20 of 28 MiB = 71%
+        self.assertTrue(self.has_modules("p"))
+        recs, _ = self.run_space(25, 26)  # 77%
+        self.assertEqual(recs["p/node_modules"]["reason"], "pressure:node_modules")
+        self.assertFalse(self.has_modules("p"))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "p"))), ["package.json", "src.js"])
+        self.assertEqual(os.listdir(self.root), ["p"])  # no trash left
+
+    def test_largest_first_and_stops_below_60_percent(self):
+        for name, mib in (("a", 15), ("b", 40), ("c", 25)):
+            self.project(name, mib)
+        _, usage = self.run_space(25, 100)  # 80% -> b -> 40%
+        self.assertEqual([self.has_modules(n) for n in "abc"], [True, False, True])
+        self.assertLess(usage["used"], 0.6 * usage["limit"])
+
+    def test_dry_run_changes_and_sends_nothing(self):
+        self.project("a", 30)
+        self.project("b", 40)
+        self.blob(30, "log")
+        recs, usage = self.run_space(25, 100, "--dry-run")  # 100% -> b -> 60% -> a
+        self.assertEqual([r["action"] for n, r in recs.items() if "/" in n], ["remove", "remove"])
+        self.assertTrue(self.has_modules("a") and self.has_modules("b"))
+        self.run_space(25, 31, "--dry-run")
+        self.assertEqual((self.messages(), os.listdir(self.state)), ([], []))
+
+    def test_dry_run_counts_the_normal_removals_as_gone(self):
+        self.project("old", 40)
+        recs, usage = self.run_space(49, 41, "--dry-run")
+        self.assertEqual(list(recs), ["old"])
+        self.assertLess(usage["used"], MIB)
+
+    def test_fresh_entry_kept_and_named(self):
+        self.project("p")
+        recs, usage = self.run_space(23, 21)
+        self.assertNotIn("p/node_modules", recs)
+        self.assertTrue(self.has_modules("p"))
+        self.assertEqual((usage["largest"][0]["name"], usage["largest"][0]["reason"]), ("p", "fresh"))
+
+    def test_entry_in_use_kept(self):
+        names = ("cwd", "env", "arg", "path", "slash", "shell", "relative", "dots", "with space")
+        for name in names:
+            self.project(name)
+        sub = os.path.join(self.root, "{}", "node_modules")
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        for args, kw in ((["sleep", "60"], {"cwd": sub.format("cwd")}),
+                         (["sleep", "60"], {"env": dict(os.environ, VIRTUAL_ENV=sub.format("env"))}),
+                         (["sleep", "60"], {"env": dict(os.environ, PATH=os.environ["PATH"] + ":" + sub.format("path"))}),
+                         ([*sleeper, "--dir=" + sub.format("arg")], {}),
+                         (["sleep", "60"], {"env": dict(os.environ, X=self.root + "//slash/node_modules")}),
+                         ([*sleeper, f"cd {self.root}/shell&&npm start"], {}),
+                         ([*sleeper, "relative/main.py"], {"cwd": self.root}),
+                         ([*sleeper, "../root/dots/main.py"], {"cwd": self.outside}),
+                         ([*sleeper, f"run '{self.root}/with space/main.py'"], {})):
+            self.procs.append(subprocess.Popen(args, **kw))
+        time.sleep(0.3)
+        recs, _ = self.run_space(25, 181)
+        self.assertEqual([self.has_modules(n) for n in names], [True] * 9)
+        self.assertEqual(recs["cwd"]["reason"], "in-use")
+        for p in self.procs:
+            p.kill()
+            p.wait()
+        self.run_space(25, 20)
+        self.assertEqual([self.has_modules(n) for n in names], [False] * 9)  # only the processes kept them
+
+    def test_linked_and_socket_entries_kept(self):
+        for name in ("linked", "sock", "free"):
+            self.project(name)
+        self.mk("user")
+        os.symlink("../linked/node_modules", os.path.join(self.root, "user", "node_modules"))
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(os.path.join(self.root, "sock", "s"))
+        s.close()
+        self.run_space(25, 61)
+        self.assertEqual([self.has_modules(n) for n in ("linked", "sock", "free")], [True, True, False])
+
+    def test_git_repository_keeps_source_git_data_and_tracked_folders(self):
+        for name in ("ignored", "tracked", "inside", "broken", "linked-git"):
+            d = self.project(name)
+            if name == "broken":
+                with open(os.path.join(d, ".git"), "w") as fh:
+                    fh.write("gitdir: /nonexistent/x\n")
+                continue
+            git("init", d)
+            if name != "tracked":
+                with open(os.path.join(d, ".gitignore"), "w") as fh:
+                    fh.write("node_modules\n")
+            git("add", ".", cwd=d)
+            git("commit", "-m", "c", cwd=d)
+        git("init", os.path.join(self.root, "inside", "node_modules", "dep"))
+        d = os.path.join(self.root, "linked-git")
+        os.rename(os.path.join(d, ".git"), os.path.join(d, "git-data"))
+        os.symlink("git-data", os.path.join(d, ".git"))
+        recs, _ = self.run_space(49, 81)
+        self.assertEqual(recs["ignored"]["reason"], "git-unsafe")
+        self.assertEqual([self.has_modules(n) for n in ("ignored", "tracked", "inside", "broken", "linked-git")],
+                         [False, True, True, True, True])
+        d = os.path.join(self.root, "ignored")
+        self.assertTrue(os.path.exists(os.path.join(d, "src.js")))
+        self.assertEqual(git_out("status", "--porcelain", cwd=d), "")
+        git("fsck", "--strict", cwd=d)
+
+    def test_untracked_work_in_a_tagged_folder_kept(self):
+        for name, ignore in (("work", ""), ("build", "out\n")):
+            d = self.mk(name)
+            git("init", d)
+            with open(os.path.join(d, ".gitignore"), "w") as fh:
+                fh.write(ignore)
+            self.blob(11, name, "out", "main.py")
+            with open(os.path.join(d, "out", "CACHEDIR.TAG"), "w") as fh:
+                fh.write("Signature: 8a477f597d28d172789f06886806bc55\n")
+        d = self.mk("build2")  # the same as build, with somebody's repository in it
+        shutil.copytree(os.path.join(self.root, "build"), d, symlinks=True, dirs_exist_ok=True)
+        os.makedirs(os.path.join(d, "out", "sub"))
+        os.symlink("/nonexistent", os.path.join(d, "out", "sub", ".git"))
+        self.run_space(25, 33)
+        self.assertEqual([self.gone(n + "/out") for n in ("work", "build", "build2")], [False, True, False])
+
+    def test_only_folders_that_a_tool_made(self):
+        tag = "Signature: 8a477f597d28d172789f06886806bc55\n"
+        for name, files in (("venv", {"v/pyvenv.cfg": "", "v/CACHEDIR.TAG": tag, "v/bin/python": ""}),
+                            ("venv-work", {"v/pyvenv.cfg": "", "v/CACHEDIR.TAG": tag, "v/bin/python": "", "v/main.py": ""}),
+                            ("cache", {"v/CACHEDIR.TAG": tag}), ("fake-tag", {"v/CACHEDIR.TAG": "x"}),
+                            ("npm", {"v/_cacache/index-v5/a": "", "v/_cacache/content-v2/a": ""}),
+                            ("dist", {"v/dist/a": ""}), ("no-lock", {"v/package.json": "", "v/node_modules/a": ""}),
+                            ("lock", {"v/package.json": "", "v/bun.lock": "", "v/node_modules/a": ""}),
+                            # npm's own install: its packages belong to it, no command in this folder makes them again
+                            ("bundled", {"lib/node_modules/v/package.json": "", "lib/node_modules/v/package-lock.json": "",
+                                         "lib/node_modules/v/node_modules/a": ""})):
+            for f, text in files.items():
+                path = os.path.join(self.root, name, f)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as fh:
+                    fh.write(text)
+            deep = {"npm": "v/_cacache", "dist": "v/dist", "no-lock": "v/node_modules", "lock": "v/node_modules",
+                    "bundled": "lib/node_modules/v/node_modules"}.get(name, "v")
+            self.blob(11, name, deep, "lib" if name.startswith("venv") else "data", "blob")
+        recs, _ = self.run_space(25, 100)
+        self.assertEqual({n: r["reason"] for n, r in recs.items() if "/" in n},
+                         {"venv/v": "pressure:venv", "cache/v": "pressure:cache", "npm/v/_cacache": "pressure:cache",
+                          "lock/v/node_modules": "pressure:node_modules"})
+
+    def test_two_folders_of_one_entry(self):
+        self.project("p")
+        self.project("p/sub", 15)
+        self.run_space(25, 20)
+        self.assertFalse(self.has_modules("p") or self.has_modules("p/sub"))
+
+    def test_install_that_only_links_to_a_store_kept(self):
+        self.project("p")
+        os.mkdir(os.path.join(self.root, "store"))
+        os.link(os.path.join(self.root, "p", "node_modules", "dep", "index.js"), os.path.join(self.root, "store", "f"))
+        _, usage = self.run_space(25, 21)
+        self.assertTrue(self.has_modules("p"))
+        self.assertLess(usage["used"], 21 * MIB)  # the linked file counts once
+
+    def test_trash_of_a_stopped_run_removed(self):
+        self.mk(".tmp-scratch-sweep-trash-1-1")
+        self.run_space(1, 100, "--dry-run")
+        self.assertFalse(self.gone(".tmp-scratch-sweep-trash-1-1"))
+        self.run_space(1, 100)
+        self.assertTrue(self.gone(".tmp-scratch-sweep-trash-1-1"))
+
+    def test_one_alert_per_incident_and_one_recovery(self):
+        self.blob(20, "big", "data")
+        open(os.path.join(self.base, "broken"), "w").close()
+        self.run_space(1, 21)
+        os.unlink(os.path.join(self.base, "broken"))
+        self.assertEqual(self.messages(), [])
+        self.run_space(1, 21)  # the failed alert is sent now
+        self.run_space(1, 21)
+        self.run_space(1, 25)  # 80%: not full, and not over
+        self.run_space(1, 21)
+        self.assertEqual(len(self.messages()), 1)
+        self.assertRegex(self.messages()[0], r"^error .* 95% \(20 MiB of 21 MiB\).* Largest: big 20 MiB \(fresh\)")
+        self.run_space(1, 40)
+        self.run_space(1, 40)
+        self.assertEqual(len(self.messages()), 2)
+        self.assertRegex(self.messages()[1], r"^completion .* 50% ")
+        self.run_space(1, 21)
+        self.assertEqual(len(self.messages()), 3)
+
+    def test_no_alert_when_the_pass_made_space(self):
+        self.project("p")
+        self.run_space(25, 21)
+        self.assertEqual(self.messages(), [])
 
 
 if __name__ == "__main__":

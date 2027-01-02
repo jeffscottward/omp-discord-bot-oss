@@ -134,7 +134,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 101 (84674 lines)
+- **Python modules (deduped):** 101 (85095 lines)
 - **Internal import edges:** 284 (209 top-level, 75 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4

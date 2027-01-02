@@ -64,6 +64,7 @@ function makeFakeRepo(name: string) {
   writeFileSync(join(repo, "scripts/mc-autogrind"), "#!/bin/sh\necho ag-v1\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts/mc-audit"), "#!/bin/sh\necho audit-v1\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts/mc-freeze"), "#!/bin/sh\necho freeze-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/tmp-scratch-sweep"), "#!/bin/sh\necho sweep-v1\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts/mc_decisions.py"), "D = 1\n");
   writeFileSync(join(repo, "scripts/restart-when-idle.sh"), "#!/bin/sh\necho restart-v1\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts/bot-install"), readFileSync(SCRIPT), { mode: 0o755 });
@@ -372,6 +373,8 @@ describe("scripts/bot-install", () => {
     expect(readlinkSync(join(bin, "mc"))).toBe(join(root, "current/kit/bin/mc"));
     expect(readlinkSync(join(bin, "mc-spawn"))).toBe(join(root, "current/scripts/mc-spawn"));
     expect(readlinkSync(join(bin, "mc-audit"))).toBe(join(root, "current/scripts/mc-audit"));
+    // Card tmp-sweep-byte-quota: the hourly timer starts this path; a copy by hand stayed old for seven weeks.
+    expect(readlinkSync(join(bin, "tmp-scratch-sweep"))).toBe(join(root, "current/scripts/tmp-scratch-sweep"));
     expect(readlinkSync(join(bin, "mc-autogrind"))).toBe(join(root, "current/scripts/mc-autogrind"));
     const renderedUnit = readFileSync(join(scratchHome, ".config/systemd/user/mc-coord.service"), "utf8");
     expect(renderedUnit).toContain(join(root, "current/kit/bin/mc-coord"));
